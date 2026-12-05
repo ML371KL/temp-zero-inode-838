@@ -579,7 +579,7 @@ for(const [re,why] of [
     const capHold=mk3({now,mvrv:13,deep:12,capActive:true,capClear:1,scores:allAdverse,events:[[900,"transition",45],[27.5,"defensive",40,["capitulation_floor"]]]});
     assert.deepEqual([capHold.decision.target_pct,capHold.decision.binding_overlays,capHold.decision.inputs.cheap,capHold.decision.inputs.capitulation_floor],[40,["capitulation_floor"],false,{active:true,clear_fixes:1,need:3}],"фикстура: пол держится без «дёшево»");
     assert.equal(plain(V.triggersOf(capHold,now)[0].text),`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц — выше ${RP.cap} (уже 1 из 3) (сейчас 13-й пц за 4 года, 12-й по всей истории)`);
-    assert.match(plain(V.overlayLines(capHold)[0]),/ · фиксов подряд без «дёшево»: 1 из 3$/);
+    assert.equal(plain(V.overlayLines(capHold)[0]),"Пол капитуляции 40 %: на фиксе MVRV 13-й пц за 4 года и 12-й по всей истории — «дёшево» нет, пол держится · фиксов подряд без «дёшево»: 1 из 3","строка пола без «дёшево» не утверждает «≤ 10 в обоих окнах»");
     // Закрытие уже выше цены правила: сколько фиксов осталось и на каком снимется, если так и останется.
     const rp=levelOf(capHold,"capitulation_floor").rule_price_usd,capAbove=mk3({now,mvrv:13,deep:12,capActive:true,capClear:1,close:rp*1.04,scores:allAdverse,events:[[900,"transition",45],[27.5,"defensive",40,["capitulation_floor"]]]});
     const closedDay=capAbove.live_inputs.closed_day.split("-").reverse().slice(0,2).join(".");

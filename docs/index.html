@@ -354,8 +354,9 @@ function overlayAll(S){
   // Пол капитуляции принят на фиксе: печатаются перцентили фикса (decision.inputs), а не текущие. Без них
   // (цель унаследована до первого фикса) строка называет только сам пол.
   if(b.includes("capitulation_floor")){const I=D.inputs||{},two=fin(I.mvrv_percentile_deep)&&I.deep_window_used!==false;
-    const c=capState(S);
-    out.push(`Пол капитуляции ${pc(CAP)}${!fin(I.mvrv_percentile)?"":`: на фиксе MVRV ${pr(I.mvrv_percentile)}-й пц${two?` за 4${NB}года и ${pr(I.mvrv_percentile_deep)}-й по всей истории (≤ ${VAL.cheap_max_percentile} в обоих окнах)`:` (≤ ${VAL.cheap_max_percentile})`}`}${c&&c.clear_fixes?` · фиксов подряд без «дёшево»: ${c.clear_fixes} из ${c.need}`:""}`);}
+    // Ревизия 2 набора: пол держится и на фиксах без «дёшево» — тогда перцентили фикса выше порога, и строка так и говорит.
+    const c=capState(S),held=!!(c&&c.clear_fixes);
+    out.push(`Пол капитуляции ${pc(CAP)}${!fin(I.mvrv_percentile)?"":`: на фиксе MVRV ${pr(I.mvrv_percentile)}-й пц${two?` за 4${NB}года и ${pr(I.mvrv_percentile_deep)}-й по всей истории`:""}${held?` — «дёшево» нет, пол держится`:two?` (≤ ${VAL.cheap_max_percentile} в обоих окнах)`:` (≤ ${VAL.cheap_max_percentile})`}`}${held?` · фиксов подряд без «дёшево»: ${c.clear_fixes} из ${c.need}`:""}`);}
   return out;
 }
 
