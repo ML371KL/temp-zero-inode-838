@@ -51,14 +51,17 @@ export const jsonBytesV1 = value => Buffer.byteLength(JSON.stringify(value));
 // внутри почасового окна: дальше него строки прорежены до одной в сутки, а базы, которые
 // из них считаются, — семидневная и суточная — целиком лежат внутри окна. Цена замерена
 // на живом снимке: 118 байт на строку, ~41 КБ на 14 суток при бюджете истории в 1 МБ.
+// Выпуск 2.16.0: OI считается в монетах. Строка, которая несёт OI в BTC (oi_btc_by_venue), публикует только
+// его — размер строки не растёт; строка прежней формы — долларовый OI, как раньше (сборщик переводит её в
+// монеты при чтении делением на цену строки).
 export function publicHistoryEntryV1(entry, { hourlyCut = null } = {}) {
   if (!entry || typeof entry !== "object") return entry;
   const { raw, ...rest } = entry;
-  const byVenue = raw?.oi_by_venue;
+  const byVenue = raw?.oi_btc_by_venue ? { oi_btc_by_venue: raw.oi_btc_by_venue } : raw?.oi_by_venue ? { oi_by_venue: raw.oi_by_venue } : null;
   if (!byVenue) return rest;
   const t = Date.parse(entry.t);
   if (hourlyCut !== null && Number.isFinite(t) && t < hourlyCut) return rest;
-  return { ...rest, raw: { oi_by_venue: byVenue } };
+  return { ...rest, raw: byVenue };
 }
 
 // Детальные входы решения (`daily[].input_summary`, ~2.3 КБ) нужны для аудита СВЕЖИХ решений;

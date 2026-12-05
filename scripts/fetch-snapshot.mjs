@@ -21,7 +21,7 @@ import { policySuiteMetadataV1 } from "../docs/policy-suite-v1.mjs";
 import { applyRevisionBounceToleranceV1, buildDecisionRecordV1, buildSourceVintagesV1, graftForwardMonitorV1, sourceRevisionAlertsV1, updateForwardMonitorV1 } from "./forward-monitor-v1.mjs";
 import { riskOffConfirmationDeferredV2 } from "../docs/policy-v2-candidate.mjs";
 import { policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
-import { evaluateV3Inputs, mvrvDeepPercentileV3 } from "../docs/policy-v3-candidate.mjs";
+import { POLICY_V3_CANDIDATE, evaluateV3Inputs, integrityConfirmStepV3, integrityPartsV3, mvrvDeepPercentileV3, scoreOiQualityV3 } from "../docs/policy-v3-candidate.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
 import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3, liveRegimeBirthV3, liveRegimeMetaV3 } from "./live-decision-v3.mjs";
 
@@ -1097,7 +1097,7 @@ function makeMock(){
   const stable=mockWalk(1200,145e9,.0005,.003,51);datasets.stablecoins={data:stable,observed_at:iso(last(stable).t),fetched_at:iso(NOW),source:"defillama",source_url:SOURCE_URLS.defillama};sourceStates.stablecoins={state:"mock",source:"defillama",url:SOURCE_URLS.defillama,observed_at:iso(last(stable).t),fetched_at:iso(NOW)};
   datasets.pegs={data:{USDT:0.9997,USDC:1.0002},observed_at:iso(NOW),fetched_at:iso(NOW),source:"defillama",source_url:SOURCE_URLS.defillama};sourceStates.pegs={state:"mock",source:"defillama",url:SOURCE_URLS.defillama,observed_at:iso(NOW),fetched_at:iso(NOW)};
   const cot=Array.from({length:160},(_,i)=>({t:NOW-(159-i)*7*DAY,oi:25000+i*20,assetLong:7500+i*8,assetShort:1800+i*2,levLong:2500+i*3,levShort:11000+i*11}));datasets.cftc={data:cot,observed_at:iso(last(cot).t),fetched_at:iso(NOW),source:"cftc",source_url:SOURCE_URLS.cftc};sourceStates.cftc={state:"mock",source:"cftc",url:SOURCE_URLS.cftc,observed_at:iso(last(cot).t),fetched_at:iso(NOW)};
-  datasets.derivatives={data:{funding:[{venue:"Deribit",rate8h:.00011,oiUsd:1.1e9},{venue:"Hyperliquid",rate8h:.00013,oiUsd:4.8e9},{venue:"OKX",rate8h:.00009,oiUsd:3.1e9}],basis:9.2,dvol:55,dvolSeries:mockWalk(730,52,0,.025,61),skew:4.5,optionExpiry:iso(NOW+35*DAY)},observed_at:iso(NOW),fetched_at:iso(NOW),source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives};sourceStates.derivatives={state:"mock",source:"Deribit · Kraken Futures · OKX · Hyperliquid",url:SOURCE_URLS.deribit,urls:SOURCE_URL_GROUPS.derivatives,observed_at:iso(NOW),fetched_at:iso(NOW)};
+  datasets.derivatives={data:{funding:[{venue:"Deribit",rate8h:.00011,oiUsd:1.1e9,oiBtc:13750},{venue:"Hyperliquid",rate8h:.00013,oiUsd:4.8e9,oiBtc:60000},{venue:"OKX",rate8h:.00009,oiUsd:3.1e9,oiBtc:38750}],basis:9.2,dvol:55,dvolSeries:mockWalk(730,52,0,.025,61),skew:4.5,optionExpiry:iso(NOW+35*DAY)},observed_at:iso(NOW),fetched_at:iso(NOW),source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives};sourceStates.derivatives={state:"mock",source:"Deribit · Kraken Futures · OKX · Hyperliquid",url:SOURCE_URLS.deribit,urls:SOURCE_URL_GROUPS.derivatives,observed_at:iso(NOW),fetched_at:iso(NOW)};
   datasets.spot={data:{coinbase:last(price).v*1.0003,kraken:last(price).v,bitstamp:last(price).v*.9998,gemini:last(price).v*1.0001,okx:last(price).v*.9998,kraken_usdt:last(price).v*.9999,coinbase_usdt:last(price).v*1.0002},observed_at:iso(NOW),fetched_at:iso(NOW),source:"Coinbase · Kraken · Bitstamp · Gemini · OKX",source_url:SOURCE_URLS.coinbase,source_urls:SOURCE_URL_GROUPS.spot};sourceStates.spot={state:"mock",source:"Coinbase · Kraken · Bitstamp · Gemini · OKX",url:SOURCE_URLS.coinbase,urls:SOURCE_URL_GROUPS.spot,observed_at:iso(NOW),fetched_at:iso(NOW)};
   for(const [k,d] of Object.entries(datasets)){
     const urls=uniqueHttps(d.source_urls?.length?d.source_urls:[d.source_url]);
@@ -1531,9 +1531,13 @@ async function fetchDerivatives(){
   const kfTicker=kf.result==="success"&&kf.ticker&&kf.ticker.suspended!==true?kf.ticker:null,kfMark=num(kfTicker?.markPrice);
   const kfRate=!kfTicker?null:finite(kfTicker.relativeFundingRate)?Number(kfTicker.relativeFundingRate):(finite(kfTicker.fundingRate)&&finite(kfMark)&&kfMark>0?Number(kfTicker.fundingRate)/kfMark:null);
   const funding=[
-    {venue:"Deribit",rate8h:num(der.funding_8h),oiUsd:num(der.open_interest),intervalHours:8},
-    {venue:"Hyperliquid",rate8h:finite(hlCtx.funding)?Number(hlCtx.funding)*8:null,oiUsd:finite(hlCtx.openInterest)&&finite(hlCtx.markPx)?Number(hlCtx.openInterest)*Number(hlCtx.markPx):null,intervalHours:1},
-    {venue:"OKX",rate8h:finite(okf.fundingRate)?Number(okf.fundingRate)*8/okHours:null,oiUsd:num(oko.oiUsd),intervalHours:okHours},
+    // OI В МОНЕТАХ (oiBtc, выпуск 2.16.0): изменение OI семья «цена × OI» считает в BTC — у линейных площадок
+    // доллары — это монеты × цена. Deribit BTC-PERPETUAL — инверсный: open_interest в долларах, монеты — делением
+    // на mark_price; Hyperliquid — openInterest, OKX — oiCcy, Kraken PF — openInterest (все три — в BTC).
+    // oiUsd остаётся весом funding.
+    {venue:"Deribit",rate8h:num(der.funding_8h),oiUsd:num(der.open_interest),oiBtc:finite(der.open_interest)&&finite(der.mark_price)&&Number(der.mark_price)>0?Number(der.open_interest)/Number(der.mark_price):null,intervalHours:8},
+    {venue:"Hyperliquid",rate8h:finite(hlCtx.funding)?Number(hlCtx.funding)*8:null,oiUsd:finite(hlCtx.openInterest)&&finite(hlCtx.markPx)?Number(hlCtx.openInterest)*Number(hlCtx.markPx):null,oiBtc:num(hlCtx.openInterest),intervalHours:1},
+    {venue:"OKX",rate8h:finite(okf.fundingRate)?Number(okf.fundingRate)*8/okHours:null,oiUsd:num(oko.oiUsd),oiBtc:num(oko.oiCcy),intervalHours:okHours},
     // Kraken Futures — ЛИНЕЙНЫЙ бессрочный PF_XBTUSD. Прежний инверсный PI_XBTUSD умер: на 10.10.2026
     // OI 2,3 млн $ (0,04 % суммы площадок), оборот 60–80 тыс. $ в сутки; у PF в тот же час OI 189 млн $
     // (2 287 BTC) и оборот 297 млн $ (аудит 10.10.2026, находка 5-Б; проверено живым запросом).
@@ -1545,8 +1549,10 @@ async function fetchDerivatives(){
     // получило бы +2,9 п.п. из воздуха на неделю при пороге семьи в 3 %. Сравнение OI идёт только по
     // площадкам, общим с базой (percentChangeCommonVenues), поэтому новая площадка входит в него сама
     // через семь дней, когда у неё появится собственная база.
-    {venue:"Kraken Futures PF",rate8h:finite(kfRate)?kfRate*8:null,oiUsd:kfTicker&&finite(kfTicker.openInterest)&&finite(kfMark)?Number(kfTicker.openInterest)*kfMark:null,intervalHours:1},
-  ].filter(x=>finite(x.rate8h)&&Math.abs(Number(x.rate8h))<.05&&(!finite(x.oiUsd)||(Number(x.oiUsd)>1e6&&Number(x.oiUsd)<1e12)));
+    {venue:"Kraken Futures PF",rate8h:finite(kfRate)?kfRate*8:null,oiUsd:kfTicker&&finite(kfTicker.openInterest)&&finite(kfMark)?Number(kfTicker.openInterest)*kfMark:null,oiBtc:kfTicker?num(kfTicker.openInterest):null,intervalHours:1},
+  ].filter(x=>finite(x.rate8h)&&Math.abs(Number(x.rate8h))<.05&&(!finite(x.oiUsd)||(Number(x.oiUsd)>1e6&&Number(x.oiUsd)<1e12)))
+    // OI в монетах вне физической полосы (меньше 1 BTC или больше 10 млн BTC) — смена единиц у площадки, а не рынок.
+    .map(x=>({...x,oiBtc:finite(x.oiBtc)&&Number(x.oiBtc)>1&&Number(x.oiBtc)<1e7?Number(x.oiBtc):null}));
   const dated=futures.map(x=>({...x,expiry:expiryFromName(x.instrument_name),oiUsd:num(x.open_interest),volumeUsd:num(x.volume_usd)})).filter(x=>x.expiry>NOW+20*DAY&&x.expiry<NOW+100*DAY&&finite(x.mark_price)).sort((a,b)=>a.expiry-b.expiry);
   const liquid=dated.filter(x=>(x.oiUsd||0)>=BASIS_LIQUID_OI_USD||(x.volumeUsd||0)>=BASIS_LIQUID_VOLUME_USD),q=(liquid.length?liquid:dated)[0];
   const ref=num(q?.estimated_delivery_price)||num(der.index_price);let basis=q&&ref?(Number(q.mark_price)/ref-1)*365/((q.expiry-NOW)/DAY)*100:null,basisSource=finite(basis)?"Deribit":null;
@@ -1689,6 +1695,56 @@ function presentExchangeNetflow30d(metrics){
   m.value=`${nf30>=0?"+":""}${formatCompact(nf30,0)} BTC`;
   m.series=change.slice(-180);
   m.source="Coin Metrics · остаток бирж";
+  return metrics;
+}
+// СЕМЬЯ «ЦЕНА × OI» В МОНЕТАХ (выпуск 2.16.0; правило — scoreOiQualityV3 набора v3 ревизии 2). Запертая секция
+// v1 по-прежнему считает карточку oi_quality в долларах (замок не правится: опора v1 обязана оставаться
+// прежней); здесь, ДО блоков и детекторов, её значение, балл, ряд и подпись пересчитываются по OI в BTC.
+// Пороги прежние (scoring.oi равен замку — тест движка исполняет строку замка). Базис — запись истории
+// семидневной давности с OI в монетах, допуск три дня, площадки — общие с базой (не меньше двух).
+const OI_V3=POLICY_V3_CANDIDATE.scoring.oi;
+function oiBtcByVenueNow(){return Object.fromEntries((data("derivatives")?.funding||[]).filter(x=>finite(x.oiBtc)&&Number(x.oiBtc)>0).map(x=>[x.venue,Number(x.oiBtc)]));}
+const roundOiBtc=by=>Object.fromEntries(Object.entries(by||{}).map(([k,v])=>[k,Math.round(Number(v)*10)/10]));
+// Строка истории прежней формы (OI в долларах) получает OI в монетах делением на цену строки: у линейных
+// площадок это монеты по цене снимка, у Deribit (инверсный) — долларовый OI в монетах той же минуты.
+function withOiInCoinsV3(h){
+  if(!h||typeof h!=="object"||h.raw?.oi_btc_by_venue||!h.raw?.oi_by_venue||!finite(h.price)||!(Number(h.price)>0))return h;
+  const btc=Object.fromEntries(Object.entries(h.raw.oi_by_venue).filter(([,v])=>finite(v)&&Number(v)>0).map(([k,v])=>[k,Number(v)/Number(h.price)]));
+  return Object.keys(btc).length?{...h,raw:{...h.raw,oi_btc_by_venue:roundOiBtc(btc)}}:h;
+}
+function presentOiInCoinsV3(metrics){
+  const m=metrics.find(x=>x?.id==="oi_quality");
+  if(!m)return metrics;
+  const current=oiBtcByVenueNow(),venues=Object.keys(current),hist=(previous?.history||[]).slice().sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));
+  const target=NOW-OI_V3.change_days*DAY;let base=null,baseT=null;
+  for(const h of hist){const t=Date.parse(h.t);if(t<=target&&h.raw?.oi_btc_by_venue){base=h.raw.oi_btc_by_venue;baseT=t;}else if(t>target)break;}
+  const oi7=base&&target-baseT<=3*DAY?percentChangeCommonVenues(current,base,OI_V3.min_venues):null;
+  const price=marketSeries("price"),priceLast=referencePrice(),p7=price.length&&finite(priceLast)?pct(priceLast,priorByDays(price,OI_V3.change_days)?.v):null;
+  const r=scoreOiQualityV3({priceChange7dPct:finite(p7)?Number(p7):null,oiChange7dPct:finite(oi7)?Number(oi7):null});
+  const total=sumOrNull(Object.values(current)),series=hist.map(h=>{const by=h.raw?.oi_btc_by_venue,vals=venues.map(k=>by?.[k]);return venues.length>=2&&vals.every(finite)?{t:Date.parse(h.t),v:sum(vals)}:null;}).filter(Boolean);
+  if(finite(total))series.push({t:NOW,v:total});
+  m.value_num=r.score;m.score=r.score;m.value=r.text;
+  m.delta=finite(oi7)&&finite(p7)?`цена 7д ${p7.toFixed(1)}% · OI ${oi7.toFixed(1)}% в BTC`:finite(total)?`OI ${formatCompact(total,1)} BTC`:"";
+  m.note="История OI накапливается самим проектом. OI считается в монетах (BTC) по площадкам, общим с базой: у линейных площадок доллары — это монеты × цена, и падение цены само по себе выглядело бы сбросом OI. Падение со сбросом OI — очистка; падение с ростом OI — наращивание риска.";
+  m.series=series.slice(-180);
+  return metrics;
+}
+// ПОДПИСЬ СЕМЬИ CFTC (выпуск 2.16.0). Балл −1 запертая секция ставит по двум разным причинам: рост шортов
+// фондов с плечом при притоке в ETF (cash-and-carry, «похоже на basis trade») и сокращение нетто-лонга
+// управляющих больше чем на 2 п.п. OI за четыре недели. Подпись секции одна — про basis trade. Здесь ветка
+// определяется заново тем же счётом и, если причина — управляющие, подпись и пояснение заменяются.
+// Балл и голос — ровно те, что поставила секция.
+function relabelCftcBranchV3(metrics){
+  const m=metrics.find(x=>x?.id==="institutional_quality");
+  if(!m||m.score!==-1)return metrics;
+  const cotRaw=data("cftc")||[],cLast=last(cotRaw),c4=cotRaw.length>4?cotRaw[cotRaw.length-5]:null;
+  if(!cLast?.oi||!c4?.oi)return metrics;
+  const assetNet=(cLast.assetLong-cLast.assetShort)/cLast.oi*100,levShort=(cLast.levShort-cLast.levLong)/cLast.oi*100;
+  const asset4=assetNet-(c4.assetLong-c4.assetShort)/c4.oi*100,lev4=levShort-(c4.levShort-c4.levLong)/c4.oi*100,etf20=getM(metrics,"etf_20d")?.value_num;
+  const basis=finite(lev4)&&lev4>3&&finite(etf20)&&Number(etf20)>0;
+  if(basis||!(finite(asset4)&&asset4<-2))return metrics;
+  m.value="управляющие сокращают длинную позицию";
+  m.note=`CFTC CME futures-only. Балл −1: нетто-лонг управляющих (asset managers) за четыре недели сократился на ${Math.abs(asset4).toFixed(1)} п.п. OI. Подпись «ETF-поток частично похож на basis trade» ставится другой ветке того же балла — росту шортов фондов с плечом при притоке в ETF.`;
   return metrics;
 }
 function bcSeries(id){return series(data("blockchain_onchain")?.[id]||[]);}
@@ -2110,14 +2166,14 @@ function oiPurgeWindow(history,{oiNowByVenue={},priceNow=null,now=NOW}={}){
   const target=now-OI_PURGE_TARGET_H*HOUR;let base=null,baseT=null;
   for(const h of history||[]){
     const t=Date.parse(h?.t);
-    if(!finite(t)||!h?.raw?.oi_by_venue||!finite(h.price)||!(Number(h.price)>0))continue;
+    if(!finite(t)||!h?.raw?.oi_btc_by_venue||!finite(h.price)||!(Number(h.price)>0))continue;
     if(Math.abs(t-target)>OI_PURGE_TOLERANCE_H*HOUR)continue;
     if(base===null||Math.abs(t-target)<Math.abs(baseT-target)){base=h;baseT=t;}
   }
   if(!base)return{oiPct:null,pricePct:null,hours:null,label:`${OI_PURGE_TARGET_H}ч`,base_t:null};
   const hours=(now-baseT)/HOUR;
   return{
-    oiPct:Object.keys(oiNowByVenue||{}).length?percentChangeCommonVenues(oiNowByVenue,base.raw.oi_by_venue):null,
+    oiPct:Object.keys(oiNowByVenue||{}).length?percentChangeCommonVenues(oiNowByVenue,base.raw.oi_btc_by_venue):null,
     pricePct:finite(priceNow)?pct(priceNow,base.price):null,
     hours,label:`${Math.round(hours)}ч`,base_t:iso(baseT),
   };
@@ -2179,10 +2235,10 @@ function buildShadowMetrics(){
 
   // 7. Суточный сброс OI из собственной истории снимков. Цена и OI меряются от ОДНОЙ записи
   //    истории (см. oiPurgeWindow), подпись окна — по её фактическому возрасту.
-  const oiNowByVenue=Object.fromEntries((derivData.funding||[]).filter(x=>finite(x.oiUsd)).map(x=>[x.venue,Number(x.oiUsd)]));
+  const oiNowByVenue=oiBtcByVenueNow();
   const purge=oiPurgeWindow(previous?.history,{oiNowByVenue,priceNow:priceLast});
   const oi24=purge.oiPct,priceDay=purge.pricePct;
-  add({id:"oi_purge_24h",block:"leverage",family:"oi",name:"OI · суточный сброс",horizon:"short",role:"context",method:"dynamic",strategic:false,tactical:false,vote:false,value_num:oi24,value:finite(oi24)?`${oi24>=0?"+":""}${oi24.toFixed(1)}% / ${purge.label}`:"—",delta:finite(priceDay)?`цена ${priceDay>=0?"+":""}${priceDay.toFixed(1)}% / ${purge.label}`:"",note:"Прокси каскада ликвидаций из собственной истории снимков (агрегированные ликвидации бесплатно из CI недоступны): суммарный OI и цена сравниваются с одним и тем же снимком сутки назад. Резкое падение суммарного OI при падающей цене означает, что каскад СОСТОЯЛСЯ и плечо вымыто; голосующая семья смотрит 7-дневное окно и однодневный каскад размазывает.",score:null,source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,...sourceMeta("derivatives"),series:[]});
+  add({id:"oi_purge_24h",block:"leverage",family:"oi",name:"OI · суточный сброс",horizon:"short",role:"context",method:"dynamic",strategic:false,tactical:false,vote:false,value_num:oi24,value:finite(oi24)?`${oi24>=0?"+":""}${oi24.toFixed(1)}% / ${purge.label}`:"—",delta:finite(priceDay)?`цена ${priceDay>=0?"+":""}${priceDay.toFixed(1)}% / ${purge.label}`:"",note:"Прокси каскада ликвидаций из собственной истории снимков (агрегированные ликвидации бесплатно из CI недоступны): суммарный OI в монетах (BTC) и цена сравниваются с одним и тем же снимком сутки назад. Резкое падение суммарного OI при падающей цене означает, что каскад СОСТОЯЛСЯ и плечо вымыто; голосующая семья смотрит 7-дневное окно и однодневный каскад размазывает.",score:null,source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,...sourceMeta("derivatives"),series:[]});
 
   // 8. Hash ribbons: восстановительный крест SMA30/60 хешрейта.
   const hrSeries=series(data("network")?.hashrate||[]);
@@ -2203,9 +2259,12 @@ function buildShadowMetrics(){
 }
 // ===== конец теневого слоя =====
 
-function behaviors(s,t){
+function behaviors(s,t,detectors=[]){
+  // «Слом спроса» означает, что каскада плеча нет (детектор не сработал), но не что плечо спокойно: позиции
+  // в падение могут расти (выпуск 2.16.0 — OI в монетах). Слово «спокойное» — только при спокойном детекторе.
+  const leverageState=(Array.isArray(detectors)?detectors:[]).find(x=>x?.id==="leverage")?.state,leverageTense=leverageState==="watch"||leverageState==="fired";
   const medium={constructive:"Базовая экспозиция режимно оправдана; добавления лучше делать ступенчато и не игнорировать тактический перегрев.",unconfirmed_positive:"Не наращивать экспозицию агрессивно: макро и цикл поддерживают рынок, но реальный маржинальный спрос недостаточен.",transition:"Сохранять умеренную экспозицию и ждать согласования потоков, макро и структуры предложения.",deteriorating:"Сократить риск новых добавлений, повысить запас ликвидности и требовать восстановления спроса перед увеличением позиции.",defensive:"Приоритет — сохранение капитала; увеличение экспозиции только после разворота потоков и восстановления ценовых опор.",insufficient:"Не делать вывод из панели: критические блоки покрыты недостаточно.",emergency:"Приоритет — контроль контрагентского и ликвидностного риска; обычный скоринг временно недействителен."}[s];
-  const short={spot_led:"Краткосрочные добавления допустимы после обычных откатов, пока ETF/спот и чистое плечо подтверждают движение.",balanced:"Не форсировать вход: структура нейтральна, решения лучше привязывать к среднесрочному режиму.",overheated_supported:"Среднесрочную позицию не путать с новым входом: избегать погони за ценой и ждать очистки funding/OI.",fragile:"Новые добавления отложить; рынок уязвим к каскаду даже без изменения среднесрочной картины.",demand_break:"Маржинальный спрос сломан при спокойном плече: не покупать откаты и не ждать «очистки» — падению без плеча нечего очищать; дождаться стабилизации ETF-потоков и спот-премии.",deleveraging:"Тактически защитный режим: дождаться сброса OI, стабилизации funding и возвращения спот-поддержки.",short_squeeze:"Возможен резкий отскок, но он не является подтверждением нового среднесрочного бычьего режима.",insufficient:"Краткосрочный вывод недоступен из-за неполных данных.",emergency:"Не полагаться на обычные котировки и сигналы до восстановления паритета и синхронности площадок."}[t];
+  const short={spot_led:"Краткосрочные добавления допустимы после обычных откатов, пока ETF/спот и чистое плечо подтверждают движение.",balanced:"Не форсировать вход: структура нейтральна, решения лучше привязывать к среднесрочному режиму.",overheated_supported:"Среднесрочную позицию не путать с новым входом: избегать погони за ценой и ждать очистки funding/OI.",fragile:"Новые добавления отложить; рынок уязвим к каскаду даже без изменения среднесрочной картины.",demand_break:leverageTense?"Маржинальный спрос сломан, плечо напряжено (детектор плеча — наблюдение): не покупать откаты; позиции, набранные в падение, — топливо и для резкого отскока, и для нового каскада; дождаться стабилизации ETF-потоков и спот-премии.":"Маржинальный спрос сломан при спокойном плече: не покупать откаты и не ждать «очистки» — падению без плеча нечего очищать; дождаться стабилизации ETF-потоков и спот-премии.",deleveraging:"Тактически защитный режим: дождаться сброса OI, стабилизации funding и возвращения спот-поддержки.",short_squeeze:"Возможен резкий отскок, но он не является подтверждением нового среднесрочного бычьего режима.",insufficient:"Краткосрочный вывод недоступен из-за неполных данных.",emergency:"Не полагаться на обычные котировки и сигналы до восстановления паритета и синхронности площадок."}[t];
   return{medium,short};
 }
 // Заголовок фазы обязан согласовываться с policy-слоем той же страницы: (1) сработавший macro_shock
@@ -2404,10 +2463,24 @@ function buildDataWarningsV1({etfLegs=null,flowSupplyCheck=null,now=NOW}={}){
   return out;
 }
 
+// АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (выпуск 2.16.0). Входы — те же, что у замка market_integrity_v1 в buildDetectors;
+// integrityPartsV3 — его порт с причинами. Порт обязан совпасть с вердиктом замка на этих же входах: разошлись
+// — авария по правилу v1 как есть и строка в diagnostics (защита не выключается неисправностью слоя).
+function liveIntegrityV3({metrics,hardOverride,previousStreak=null,now=NOW}){
+  try{
+    const v=id=>getM(metrics,id)?.value_num,pegData=data("pegs")||{},spotData=data("spot")||{};
+    const parts=integrityPartsV3({peg:v("stablecoin_peg"),disp:v("spot_integrity"),majorDevs:["USDT","USDC"].map(k=>finite(pegData[k])?Math.abs(Number(pegData[k])-1)*100:null).filter(finite),usdSpread:quoteDispersion(spotData,"USD"),usdtSpread:quoteDispersion(spotData,"USDT")});
+    if((parts.state==="fired")!==!!hardOverride)throw new Error(`порт целостности разошёлся с замком: ${parts.state} при ${hardOverride?"аварии":"её отсутствии"}`);
+    return integrityConfirmStepV3(previousStreak??null,parts,now);
+  }catch(error){
+    const message=String(error?.message||error).slice(0,160);
+    return{state:hardOverride?"fired":"calm",hard:!!hardOverride,by:hardOverride?"v1_fallback":null,streak:null,error:message};
+  }
+}
 // ВХОДЫ ДВИЖКА ТЕНЕВЫХ ВАРИАНТОВ (docs/policy-v3-candidate.mjs, evaluateShadowVariantsV1). Баллы семей —
 // те, что посчитала политика v1; ряды — из наборов данных, как они лежат в состоянии ({t — мс, v}).
 // critical_ok — покрытие СРЕДНЕСРОЧНОГО контура: именно оно в v1 переводит режим в «insufficient».
-function buildVariantInputsV1({price,hardOverride,regime,regimeMeta,candidates,decision,metrics,blocks,detectors,series:rows={},observedAt={}}){
+function buildVariantInputsV1({price,hardOverride,hardV3=null,regime,regimeMeta,candidates,decision,metrics,blocks,detectors,series:rows={},observedAt={}}){
   const state=id=>(detectors||[]).find(x=>x.id===id)?.state||"calm",card=id=>(metrics||[]).find(x=>x.id===id),mvrv=card("mvrv_cycle");
   const families={};
   for(const block of ["macro","demand","cycle"]){
@@ -2418,6 +2491,8 @@ function buildVariantInputsV1({price,hardOverride,regime,regimeMeta,candidates,d
   const rowsOrNull=a=>Array.isArray(a)&&a.length?a:null;
   return{
     price:num(price),hard_override:!!hardOverride,
+    // Авария линии policy_v3_shadow по правилу ревизии 3 (liveIntegrityV3); без признака движок читает правило v1.
+    ...(typeof hardV3==="boolean"?{hard_override_v3:hardV3}:{}),
     v1:{state:regime?.strategic??null,candidate:regimeMeta?.strategic?.candidate??null,critical_ok:!!candidates?.criticalStrategic,target_pct:num(decision?.target_pct),
       recovery_state:state("recovery"),macro_shock_state:state("macro_shock"),distribution_state:state("distribution"),
       mvrv_percentile:num(mvrv?.value_num),valuation_score:num(mvrv?.score)},
@@ -2441,13 +2516,19 @@ function compute(){
   // ценой $131k; история переносится вперёд на весь срок хранения, поэтому мусор жил неделю, а
   // ИИ-разбор добросовестно «объяснял» обвал, которого не было. Самоочистка на следующем прогоне.
   const priceByDay=new Map(series(data("market")?.price||[]).map(x=>[dayKey(x.t),x.v]));
-  if(Array.isArray(previous?.history))previous.history=previous.history.filter(h=>plausibleHistoryRecord(h,priceByDay));
+  if(Array.isArray(previous?.history))previous.history=previous.history.filter(h=>plausibleHistoryRecord(h,priceByDay)).map(withOiInCoinsV3);
   // Теневой слой конкатенируется ПОСЛЕ голосующих карточек: familyStats/детекторы фильтруют по
   // vote, поэтому порядок и состав решающего контура не меняются.
   const votingMetrics=buildMetrics(),shadowMetrics=buildShadowMetrics();
-  const metrics=presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics])),blocks={};
+  // Выпуск 2.16.0: «цена × OI» — в монетах (правило набора v3, ревизия 2); подпись ветки CFTC — по её причине.
+  const metrics=relabelCftcBranchV3(presentOiInCoinsV3(presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics])))),blocks={};
   for(const [k,b] of Object.entries(BLOCKS))blocks[k]={...b,strategic:familyStats(metrics,k,"strategic"),tactical:familyStats(metrics,k,"tactical")};
   const {detectors,hardOverride}=buildDetectors(metrics);
+  // АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (ревизия 2, выпуск 2.16.0). Условие — замок market_integrity_v1 как есть:
+  // hardOverride — его вердикт, по нему живёт опора v1. Боевое правило принимает разброс площадок без депега
+  // только на втором снимке подряд; счёт снимков переносится в записи прошлого решения.
+  const integrityLive=liveIntegrityV3({metrics,hardOverride,previousStreak:previous?.decision?.inputs?.integrity?.streak});
+  const hardLive=integrityLive.hard?hardOverride:null;
   let strategicRaw=0,sw=0,tacticalRaw=0,tw=0;
   // Coverage damping applies to POSITIVE block scores only. Damping a negative score would mean
   // "the less data we have, the milder the warning" — the exact false-optimism the model promises
@@ -2464,13 +2545,16 @@ function compute(){
   // detector states are still shown as risk chips and the integrity detector still drives the emergency override.
   const scores={strategic:finite(strategicRaw)?clamp(strategicRaw,-100,100):null,tactical:finite(tacticalRaw)?clamp(tacticalRaw,-100,100):null,strategic_raw:strategicRaw,tactical_raw:tacticalRaw,strategic_adjustment:adjS,tactical_adjustment:adjT};
   const candidates=candidateRegimes(blocks,metrics,detectors,hardOverride);
+  // Краткосрочный режим публикуется один — по боевому правилу аварии: неподтверждённый разброс площадок
+  // не переводит его в «аварийный». Среднесрочная опора v1 читает вердикт замка как есть.
+  const candidatesLive=!!hardLive===!!hardOverride?candidates:candidateRegimes(blocks,metrics,detectors,hardLive);
   // ПРЕЖНИЙ НАБОР — ОПОРА (выпуск 2.15.0). Правила v1 считаются как считались: тот же запертый
   // гистерезис (stabilizeCore), та же запись решения. Меняется только место, где лежит их прежнее
   // состояние: опубликованные regime / regime_meta теперь описывают боевой набор v3, поэтому
   // среднесрочное состояние v1 переносится в reference_v1. На первом прогоне после выпуска опоры
   // в прежнем снимке ещё нет — там regime / regime_meta и есть состояние v1.
   const priorV1=previous?.reference_v1?.regime_meta?{state:previous.reference_v1.regime?.strategic,meta:previous.reference_v1.regime_meta.strategic}:{state:previous?.regime?.strategic,meta:previous?.regime_meta?.strategic};
-  const stableS=stabilizeCore(candidates.strategic,priorV1.state,priorV1.meta,NOW,{hard:hardOverride,fresh:!previous,mock:!!previous?.mock}),stableT=stabilize(candidates.tactical,"tactical",hardOverride);
+  const stableS=stabilizeCore(candidates.strategic,priorV1.state,priorV1.meta,NOW,{hard:hardOverride,fresh:!previous,mock:!!previous?.mock}),stableT=stabilize(candidatesLive.tactical,"tactical",hardLive);
   const regimeV1={strategic:stableS.state,tactical:stableT.state},regimeMetaV1={strategic:stableS,tactical:stableT};scores.critical_coverage_ok=candidates.criticalStrategic&&candidates.criticalTactical;scores.critical_missing={strategic:candidates.missingS||[],tactical:candidates.missingT||[]};scores.valuation_available=!!candidates.valuationAvailable;scores.coverage_strategic=mean([blocks.macro.strategic.coverage,blocks.demand.strategic.coverage,blocks.cycle.strategic.coverage]);scores.coverage_tactical=mean([blocks.demand.tactical.coverage,blocks.leverage.tactical.coverage,blocks.market.tactical.coverage]);
   const onchainIds=["mvrv_cycle","exchange_supply","network_activity","miner_regime"],onchainAvailable=onchainIds.filter(id=>getM(metrics,id)?.score!=null).length;
   scores.onchain_coverage=onchainAvailable/onchainIds.length;scores.onchain_status=onchainAvailable===4?"full":onchainAvailable>=2?"partial":"minimal";
@@ -2513,6 +2597,10 @@ function compute(){
   // что не прошло бы проверку перед публикацией, до публикации не доходит.
   const diagnostics=[];
   const note=(scope,error)=>{const message=String(error?.message||error).slice(0,200);if(diagnostics.length<20)diagnostics.push({scope,error:message});console.error(`optional calculation failed: ${scope}: ${message}`);};
+  if(integrityLive.error)note("live_integrity",integrityLive.error);
+  // Карточка целостности в публикации — по боевому правилу: разброс, ждущий второго снимка, — «наблюдение».
+  // Опора v1 и её запись решения выше прочитали вердикт замка как есть.
+  const detectorsLive=integrityLive.state==="pending"?detectors.map(d=>d.id==="integrity"?{...d,state:"watch",pending:true,strategic_points:0,tactical_points:-10,inputs:`${d.inputs} · ждёт подтверждения следующим снимком`}:d):detectors;
   const optional=(scope,build)=>{
     try{
       const value=build(),problems=optionalFieldProblemsV1(scope,value);
@@ -2520,7 +2608,7 @@ function compute(){
       return value;
     }catch(error){note(scope,error);return null;}
   };
-  const tickDiff=optional("tick_diff",()=>buildTickDiffV1({previous,metrics,detectors,mock:MOCK}));
+  const tickDiff=optional("tick_diff",()=>buildTickDiffV1({previous,metrics,detectors:detectorsLive,mock:MOCK}));
   // Ряд MVRV — тем же выбором, что в карточке mvrv_cycle (Coin Metrics, иначе резерв целиком).
   const mvrvV1=optional("mvrv_series",()=>chooseWholeSeries("CapMVRVCur","MVRV",{fallbackSource:"bitcoin-data.com",fallbackUrls:[SOURCE_URLS.bitcoindata]}).series)||[];
   const valuationLevels=optional("valuation_levels",()=>buildValuationLevelsV1({mvrvSeries:mvrvV1,priceSeries:marketSeries("price")}));
@@ -2528,7 +2616,7 @@ function compute(){
   if(Array.isArray(sourceStates.etf?.legs))sourceStates.etf.legs=annotateEtfLegOutagesV1(sourceStates.etf.legs,previous?.sources?.etf?.legs,NOW);
   if(sourceStates.etf?.legs!==undefined&&optional("etf_legs",()=>sourceStates.etf.legs)===null)delete sourceStates.etf.legs;
   const dataWarnings=optional("data_warnings",()=>buildDataWarningsV1({etfLegs:sourceStates.etf?.legs,flowSupplyCheck:datasets.coinmetrics?.flow_supply_check??exchangeFlowSupplyCheck(data("coinmetrics"))}));
-  const variantInputs=optional("variant_inputs",()=>buildVariantInputsV1({price,hardOverride,regime:regimeV1,regimeMeta:regimeMetaV1,candidates,decision:decisionV1,metrics,blocks,detectors,
+  const variantInputs=optional("variant_inputs",()=>buildVariantInputsV1({price,hardOverride,hardV3:integrityLive.hard,regime:regimeV1,regimeMeta:regimeMetaV1,candidates,decision:decisionV1,metrics,blocks,detectors,
     series:{hashrate:netSeries("hashrate"),difficulty:netSeries("difficulty"),exchange_supply:cmSeries("SplyExNtv"),exchange_netflow:cmNetflowSeries(),price_daily:marketSeries("price"),mvrv:mvrvV1,mvrv_deep:series(data("mvrv_deep")||[])},
     observedAt:{mvrv:mvrvV1.length?iso(last(mvrvV1).t):null,coinmetrics:obs("coinmetrics"),etf:obs("etf"),network:obs("network"),market:obs("market"),mvrv_deep:obs("mvrv_deep")}}));
   const shadowValues=optional("shadow_values",()=>Object.fromEntries(shadowMetrics.map(x=>[x.id,num(x.value_num)])));
@@ -2540,7 +2628,7 @@ function compute(){
   const previousMonitor=graftForwardMonitorV1(previous?.monitoring,MONITOR_GRAFT_V1);
   const variantRun=runShadowVariantsV1({now:NOW,inputs:variantInputs,state:previousMonitor?.variants_state});
   const liveView=variantRun.ok?variantRun.published.policy_v3_shadow??null:null;
-  const decision=buildLiveDecisionV3({generatedAt:iso(NOW),v1Decision:decisionV1,view:liveView,engineError:variantRun.error});
+  const decision=buildLiveDecisionV3({generatedAt:iso(NOW),v1Decision:decisionV1,view:liveView,engineError:variantRun.error,integrity:integrityLive});
   // Что боевое правило читает на этом прогоне (решает оно на фиксе) и состояние режима по фиксам.
   const liveCalc=variantInputs?optional("live_calc",()=>evaluateV3Inputs({now:NOW,inputs:variantInputs})):null;
   const priorLiveMeta=previous?.regime_meta?.strategic??null,fixedNow=!!liveView&&liveView.fix_at===iso(NOW);
@@ -2551,13 +2639,13 @@ function compute(){
   // Рождение кандидатов: краткосрочного — как раньше (соседние снимки); среднесрочного — на фиксе,
   // где он появился, с разницей от прошлого фикса.
   const regimeBirth=optional("regime_birth",()=>{
-    const base=buildRegimeBirthV1({previous,now:NOW,price,regimeMeta:regimeMetaV1,metrics,blocks,detectors,mock:MOCK});
+    const base=buildRegimeBirthV1({previous,now:NOW,price,regimeMeta:regimeMetaV1,metrics,blocks,detectors:detectorsLive,mock:MOCK});
     return base?{...base,strategic:liveRegimeBirthV3({previousBirth:previous?.regime_birth?.strategic??null,previousMeta:priorLiveMeta,meta:liveMeta,metrics,now:NOW,price})}:null;
   });
   // Причина смены оверлея для журнала смен цели: полы меняются только на фиксе, поэтому на прогоне
   // фикса монитору передаётся разница фиксов, а не разница соседних снимков.
   const fixDiff=fixedNow&&priorLiveMeta?.fix&&liveMeta.fix?optional("fix_diff",()=>fixDiffV3(priorLiveMeta.fix,liveMeta.fix,metrics)):null;
-  const liveInputs=liveCalc?optional("live_inputs",()=>liveInputsV3(liveCalc,iso(NOW))):null;
+  const liveInputs=liveCalc?optional("live_inputs",()=>liveInputsV3(liveCalc,iso(NOW),{integrity:integrityLive})):null;
   const referenceV1={regime:{strategic:regimeV1.strategic},regime_meta:{strategic:stableS},decision:{policy_id:decisionV1.policy_id,policy_hash:decisionV1.policy_hash,status:decisionV1.status,strategic:decisionV1.strategic,tactical:decisionV1.tactical,base_target_pct:decisionV1.base_target_pct,target_pct:decisionV1.target_pct,binding_overlays:decisionV1.binding_overlays,inputs:decisionV1.inputs,quality:{status:decisionV1.quality.status},state_hash:decisionV1.state_hash}};
   const monitorArgs={previousMonitor,referenceDecision:decisionV1,referenceRegimeMeta:regimeMetaV1,variantRun,now:NOW,price,decision,inputSummary,sourceVintages,revisionAlerts,cashQuotePct:last(fred("DTB3"))?.v??null,cashQuoteBasis:"treasury_bill_discount",priceSeries:marketSeries("price"),previousSnapshotPresent:!!previous,regimeMeta,shadowHysteresis,v2Inputs:{mvrv_percentile_deep:mvrvDeepPct}};
   // Монитор получает входы теневых линий, значения теневых карточек, рождение кандидата и разницу
@@ -2580,18 +2668,18 @@ function compute(){
   for(const h of rawHistory){const t=Date.parse(h.t);if(t>=recentCut)continue;byDayHist.set(dayKey(t),h);}
   const history=[...byDayHist.values(),...rawHistory.filter(h=>Date.parse(h.t)>=recentCut)].sort((a,b)=>Date.parse(a.t)-Date.parse(b.t)).slice(-4500);
   const oiByVenue=Object.fromEntries((data("derivatives")?.funding||[]).filter(x=>finite(x.oiUsd)).map(x=>[x.venue,Number(x.oiUsd)]));
-  const raw={oi_usd:sumOrNull(Object.values(oiByVenue)),oi_by_venue:oiByVenue,premium_bps:getM(metrics,"us_spot_premium")?.value_num,stable_supply:last(series(data("stablecoins")||[]))?.v,etf_20d:getM(metrics,"etf_20d")?.value_num};
-  history.push(compactHistoryEntryV1({t:iso(NOW),strategic:scores.strategic,tactical:scores.tactical,price,phase:phase(regime.strategic,regime.tactical,detectors),regime,decision,raw}));
+  const raw={oi_usd:sumOrNull(Object.values(oiByVenue)),oi_by_venue:oiByVenue,oi_btc_by_venue:roundOiBtc(oiBtcByVenueNow()),premium_bps:getM(metrics,"us_spot_premium")?.value_num,stable_supply:last(series(data("stablecoins")||[]))?.v,etf_20d:getM(metrics,"etf_20d")?.value_num};
+  history.push(compactHistoryEntryV1({t:iso(NOW),strategic:scores.strategic,tactical:scores.tactical,price,phase:phase(regime.strategic,regime.tactical,detectorsLive),regime,decision,raw}));
   // Байтовый бюджет истории: строки растут по мере эволюции схемы, и счётный ретеншен один
   // не удерживает проекцию файла под жёстким лимитом — публикация вставала намертво
   // (падения 02:50–04:50 21.07, класс дедлока c913472). Жертвуем самыми старыми дневными строками.
   const boundedHistory=boundedPublicHistoryV1(history,{hourlyCut:recentCut});
   if(boundedHistory.trimmed)console.error(`history byte budget: dropped ${boundedHistory.trimmed} oldest rows`);
-  const behavior=behaviors(regime.strategic,regime.tactical);
+  const behavior=behaviors(regime.strategic,regime.tactical,detectorsLive);
   return{
     schema:3,version:VERSION,policy:liveAllocationMetadataV3(),policy_suite:policySuiteMetadataV3(),policy_components:{allocation:liveAllocationMetadataV3(),model:modelPolicyMetadataV1(),execution:executionPolicyMetadataV1()},generated_at:iso(NOW),mock:MOCK,thesis:THESIS,price,price_observed_at:referencePriceUsesSpot()?obs("spot"):obs("market"),
     verdict:`${STRATEGIC_TEXT[regime.strategic]} · ${TACTICAL_TEXT[regime.tactical]}`,
-    regime,regime_meta:regimeMeta,live_inputs:liveInputs,reference_v1:referenceV1,phase:phase(regime.strategic,regime.tactical,detectors),override:hardOverride,behavior,scores,blocks,metrics,detectors,factors,decision,
+    regime,regime_meta:regimeMeta,live_inputs:liveInputs,reference_v1:referenceV1,phase:phase(regime.strategic,regime.tactical,detectorsLive),override:hardLive,behavior,scores,blocks,metrics,detectors:detectorsLive,factors,decision,
     // Необязательные поля (SPEC 1.1): потребитель обязан работать и без них. null — холодный старт
     // либо отказ расчёта (тогда причина — в diagnostics).
     regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,diagnostics,

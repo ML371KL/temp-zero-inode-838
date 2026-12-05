@@ -39,6 +39,11 @@ const ok=(x,msg)=>{if(!x)fail.push(msg)};
   ok(pubFresh.raw?.oi_by_venue, "OI не опубликован — накопленный ряд снова не переживёт смену машины");
   eq(pubFresh.raw, { oi_by_venue: byVenue }, "публикуется только oi_by_venue, остальное из raw режется");
   eq(pubFresh.price, 70000, "остальные поля строки не трогаются");
+  // Выпуск 2.16.0: строка с OI в монетах публикует только его — размер строки не растёт.
+  const coins = { Deribit: 10334.0, OKX: 27888.9 }, freshCoins = { ...fresh, raw: { ...fresh.raw, oi_btc_by_venue: coins } };
+  eq(publicHistoryEntryV1(freshCoins, { hourlyCut: cut }).raw, { oi_btc_by_venue: coins }, "строка с OI в монетах публикует только его");
+  ok(JSON.stringify(publicHistoryEntryV1(freshCoins, { hourlyCut: cut })).length <= JSON.stringify(pubFresh).length, "OI в монетах не длиннее долларового");
+  ok(!("raw" in publicHistoryEntryV1({ ...freshCoins, t: old_.t }, { hourlyCut: cut })), "вне почасового окна OI в монетах тоже не публикуется");
   ok(!("oi_usd" in (pubFresh.raw || {})), "внутренние входы не утекают в публикацию");
 
   // За почасовым окном строки прорежены до одной в сутки, и базы из них не считаются.
@@ -1304,7 +1309,8 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
 // ТЕНЕВАЯ КАРТОЧКА «OI · СУТОЧНЫЙ СБРОС»: ЦЕНА И OI ОТ ОДНОЙ БАЗЫ. Раньше OI сравнивался со снимком
 // 22 часа назад, а цена — с полуночью UTC (в 09:53 это 9,9 часа) под общей подписью «24ч».
 {
-  const H=36e5,now=Date.UTC(2026,9,10,9,53),mk=(hoursAgo,over={})=>({t:new Date(now-hoursAgo*H).toISOString(),price:80000+hoursAgo*10,raw:{oi_by_venue:{Deribit:1e9+hoursAgo*1e6,OKX:2e9}},...over});
+  // Выпуск 2.16.0: OI карточки — в монетах (oi_btc_by_venue); суточное окно то же.
+  const H=36e5,now=Date.UTC(2026,9,10,9,53),mk=(hoursAgo,over={})=>({t:new Date(now-hoursAgo*H).toISOString(),price:80000+hoursAgo*10,raw:{oi_btc_by_venue:{Deribit:1e9+hoursAgo*1e6,OKX:2e9}},...over});
   // Такт 15 минут, записи от 30 до 20 часов назад: цена и OI у каждой свои, чтобы база была опознаваема.
   const hist=[];for(let m=30*60;m>=20*60;m-=15)hist.push(mk(m/60));
   const nowOi={Deribit:.9e9,OKX:2e9},args={oiNowByVenue:nowOi,priceNow:82766,now};
