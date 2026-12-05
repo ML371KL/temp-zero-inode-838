@@ -1941,7 +1941,12 @@ function marketSeries(k){return series((k==="price"?marketRepaired().data:data("
 function netSeries(k){return series(data("network")?.[k]||[]);}
 function fred(id){return series(data("fred_"+id)||[]);}
 function sourceMeta(key){return{observed_at:obs(key),stale:stale(key)};}
-function datasetSource(key,fallback=""){return datasets[key]?.source||sourceStates[key]?.source||fallback;}
+// Подпись источника цены у карточек, которые читают дневной ряд (тренд, волатильность, ETF в BTC, связь с
+// Nasdaq), называет сверку свечей, пока данные сверки на месте (выпуск 2.16.0): ряд после неё — уже не ряд
+// Coinbase как есть. Смена подписи — сигнал боту, что ряд пересчитан сменой метода, а не пересмотром
+// первоисточника (иначе восстановленная свеча 13.11 ушла бы сообщением «первоисточник переписал историю»).
+function datasetSource(key,fallback=""){const s=datasets[key]?.source||sourceStates[key]?.source||fallback;return key==="market"&&s&&candleRefsActive()?`${s} · сверка свечей Bitstamp/Kraken`:s;}
+function candleRefsActive(){try{return validateCandleRefs(data("candle_refs"));}catch{return false;}}
 function datasetUrls(key,...fallback){return uniqueHttps(datasets[key]?.source_urls?.length?datasets[key].source_urls:fallback.flat());}
 function links(...values){return uniqueHttps(values.flat());}
 // Round the component mean to the nearest 0.5 rather than to a whole number: integer rounding
