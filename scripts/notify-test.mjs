@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 process.env.NOTIFY_LLM_MAX_RETRIES = "0";
 process.env.NOTIFY_LLM_TIMEOUT_MS = "5000";
 for (const k of ["NOTIFY_MODEL", "NOTIFY_LLM_EFFORT", "NOTIFY_LLM_DAILY_USD", "NOTIFY_DECISION_LLM_MS", "ANTHROPIC_BASE_URL"]) delete process.env[k];
-const { diff, renderMessage, templateComment, fromSnapshotJSON, snapshotState, llmComments, sentKey, pruneSent, rememberRevised, appendTrend, appendChanges, decisionChanges, thresholdFrom, humanRelease, releaseOf, pingMessage, main, llmInput, strayNumbers, guardCheck, gParseBlocks, guardReview, guardRecord, guardOpsTick, guardWeekLine, guardWeekOf, guardAccessProblem, engineAgrees, fmtValue, HUMAN, MACRO_CADENCE, KIND_ORDER } = await import("./notify.mjs");
+const { capExitLine, diff, renderMessage, templateComment, fromSnapshotJSON, snapshotState, llmComments, sentKey, pruneSent, rememberRevised, appendTrend, appendChanges, decisionChanges, thresholdFrom, humanRelease, releaseOf, pingMessage, main, llmInput, strayNumbers, guardCheck, gParseBlocks, guardReview, guardRecord, guardOpsTick, guardWeekLine, guardWeekOf, guardAccessProblem, engineAgrees, fmtValue, HUMAN, MACRO_CADENCE, KIND_ORDER } = await import("./notify.mjs");
 
 let passed = 0;
 const test = (name, fn) => {
@@ -812,6 +812,8 @@ function btcSnap(o = {}) {
   const mvrv = o.mvrv ?? 42;
   const deep = o.deep === undefined ? mvrv + 2 : o.deep;
   const cheap = mvrv <= 10 && (deep === null || deep <= 10);
+  // Ревизия 2 набора (выпуск 2.16.0): o.cap — счёт выхода пола капитуляции {active, clear_fixes, need}; пол стоит, пока active.
+  const capOn = o.cap ? o.cap.active === true : cheap;
   const anchor = mvrv < 25 && (deep === null || deep < 25);
   const conf = o.conf ?? 1;
   const macroShock = o.macro_shock || "calm";
@@ -825,7 +827,7 @@ function btcSnap(o = {}) {
     const base = LADDER[regime], overlays = [];
     let target = base;
     if (level !== null && target < level) { target = level; overlays.push("recovery_floor"); }
-    if (cheap && target < 40) { target = 40; overlays.push("capitulation_floor"); }
+    if (capOn && target < 40) { target = 40; overlays.push("capitulation_floor"); }
     return { base, target, overlays };
   };
   const own = state in LADDER ? alloc(state) : { base: null, target: null, overlays: [] };
@@ -838,6 +840,7 @@ function btcSnap(o = {}) {
   const inputs = {
     strategic: state, candidate, floor_closes: closes, cheap, reproducible: !paused && !emergency, fix_at, next_fix_at, pending,
     mvrv_percentile: mvrv, mvrv_percentile_deep: deep, deep_window_used: deep !== null, recovery_state: recovery, macro_shock_state: macroShock,
+    ...(o.cap ? { capitulation_floor: o.cap } : {}),
   };
   // Снимок фикса — на чём принято действующее решение (баллы входов детектора разворота, состояния
   // детекторов, оба перцентиля). Неполный — без балла потоков ETF: его движок берёт готовым, и в
@@ -1653,7 +1656,9 @@ testAsync("аварийный режим — отдельное сообщени
   assert.doesNotMatch(on, /устойчив|уводит часть позиции|хуже прежней/);
   assert.match(r.sent[1].text, /Аварийный режим снят: доля биткоина увеличена\n0% → 45%/, r.sent[1].text);
   assert.match(r.sent[1].text, /Аварийный режим снят: цель вернулась к ступени режима «переходный» \(45%\)/, r.sent[1].text);
-  assert.match(r.sent[1].text, /Аварийный режим вернётся первым же снимком с нарушением целостности рынка/);
+  // Ревизия 2 набора (выпуск 2.16.0): депег — сразу, разброс цен площадок — вторым снимком подряд.
+  assert.match(r.sent[1].text, /Аварийный режим вернётся при депеге стейблкоина — первым же снимком, при разбросе цен площадок — вторым снимком подряд/);
+  assert.match(on, /при депеге стейблкоина цель обнуляется сразу, при разбросе цен площадок — когда он держится второй снимок подряд/, on);
   // после аварии действует пол — цель задаёт он, а не ступень режима
   const floor = await runBot(timeline([
     { t: at(75), state: "emergency", candidate: "emergency", target: 0, override: "НАРУШЕНИЕ ЦЕЛОСТНОСТИ РЫНКА" },
@@ -1683,6 +1688,32 @@ testAsync("пол капитуляции: включается только пр
   assert.match(off, /Причина: окна MVRV разошлись — по всей истории перцентиль 8,1 → 12,4, выше 10 \(за 4 года 8; порог — цена ≈ \$58,2 тыс\.\)\n/, off);
   assert.match(off, /Что отменит\n• Пол капитуляции вернётся на суточном фиксе, когда MVRV-перцентиль по всей истории тоже будет 10 или ниже \(сейчас 12,4; порог — цена ≈ \$58,2 тыс\.; за 4 года — 8\)\n/, off);
   assert.doesNotMatch(cap + off, /окна 4 лет|63,6/, "при цене правила уровень одного окна не печатается и оговорки про окно нет");
+});
+
+testAsync("пол капитуляции ревизии 2: держится до третьего фикса подряд без «дёшево», и бот так и пишет", async () => {
+  const cap = (clear) => ({ active: true, clear_fixes: clear, need: 3 });
+  const r = { sent: (await runBot(timeline([
+    { t: pre(0), state: "defensive", mvrv: 11, deep: 12 },
+    { t: fx(0), state: "defensive", mvrv: 9.2, deep: 8.1, cap: cap(0) },
+    // следующий фикс без «дёшево»: пол стоит, цель та же — сообщения о доле нет
+    { t: fx(1), state: "defensive", mvrv: 11.5, deep: 10.6, cap: cap(1) },
+    { t: fx(2), state: "defensive", mvrv: 12, deep: 11, cap: cap(2) },
+    // третий фикс подряд без «дёшево» — пол снят
+    { t: fx(3), state: "defensive", mvrv: 12.5, deep: 11.4, cap: { active: false, clear_fixes: 0, need: 3 } },
+  ]))).sent.filter((m) => m.kind === "allocation") };
+  assert.deepEqual(r.sent.map((m) => `${m.before}→${m.after}`), ["5%→40%", "40%→5%"], "между включением и снятием доля не менялась — сообщений нет");
+  const on = r.sent[0].text;
+  assert.match(on, /Пол капитуляции снимается на третьем суточном фиксе подряд, где MVRV-перцентиль выше 10 в любом из двух окон \(сейчас 9,2 за 4 года и 8,1 по всей истории; порог — цена ≈ \$58,2 тыс\.\)\./, on);
+  assert.match(on, /он включается на суточном фиксе, а снимается на третьем фиксе подряд без «дёшево»/, on);
+  assert.doesNotMatch(on, /снимается на суточном фиксе, если MVRV-перцентиль поднимется/, "правило прежней ревизии не печатается");
+  // Счёт уже прошедших фиксов — в «Что отменит» текущего снимка.
+  const held = fromSnapshotJSON(btcSnap({ t: fx(2), state: "defensive", mvrv: 12, deep: 11, cap: cap(2) })).allocation.engine;
+  assert.deepEqual([held.cap, held.overlays], [{ clear: 2, need: 3 }, ["capitulation_floor"]]);
+  const plainCap = (e) => capExitLine(e).replace(/\u00a0/g, " ");
+  assert.match(plainCap(held), /^Пол капитуляции снимается на третьем суточном фиксе подряд, где MVRV-перцентиль выше 10 в любом из двух окон \(сейчас 12 за 4 года и 11 по всей истории; порог — цена ≈ \$58,2 тыс\.; таких фиксов уже 2 из 3\)\.$/, plainCap(held));
+  const legacy = fromSnapshotJSON(btcSnap({ t: fx(2), state: "defensive", mvrv: 9, deep: 8 })).allocation.engine;
+  assert.equal(fromSnapshotJSON(btcSnap({ t: fx(3), state: "defensive", mvrv: 12.5, deep: 11.4, cap: { active: false, clear_fixes: 0, need: 3 } })).allocation.engine.cap, null, "снятый пол счёта не несёт");
+  assert.match(plainCap(legacy), /^Пол капитуляции снимается на суточном фиксе, если MVRV-перцентиль поднимется выше 10/, "снимок прежней ревизии — правило прежней ревизии");
 });
 
 testAsync("пол капитуляции: при расхождении окон не включается, а без окна всей истории решает одно", async () => {

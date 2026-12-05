@@ -648,6 +648,9 @@ function fromSnapshotJSON(snap) {
     mvrv_pct: finite(inp.mvrv_percentile) ? inp.mvrv_percentile : finite(mvrv.value_num) ? mvrv.value_num : null,
     mvrv_deep: finite(inp.mvrv_percentile_deep) ? inp.mvrv_percentile_deep : null,
     cheap: typeof inp.cheap === "boolean" ? inp.cheap : null,
+    // Пол капитуляции с выходом по фиксам (ревизия 2 набора v3, выпуск 2.16.0): стоит ли и сколько фиксов подряд
+    // без «дёшево» уже прошло; null — снимок прежней ревизии, где пол снимался первым же фиксом без «дёшево».
+    cap: capFloorOf(inp.capitulation_floor),
     recovery: suite === V3.suite ? asText(inp.recovery_state) : detState("recovery").state || asText(inp.recovery_state),
     macro_shock: suite === V3.suite ? asText(inp.macro_shock_state) : detState("macro_shock").state || asText(inp.macro_shock_state),
     live,
@@ -1272,6 +1275,7 @@ const V3 = {
   recoveryLegs: 3,           // …из трёх: тренд, потоки ETF, запас на биржах
   capitulationPct: 10,       // пол капитуляции: MVRV-перцентиль не выше — в обоих окнах
   capitulationFloorPct: 40,  // …и сам пол
+  capitulationExitWord: "третьем", // снимается на третьем фиксе подряд без «дёшево» (ревизия 2 набора, 05.12.2026)
   valuationGatePct: 82,      // режим выше «переходного» закрыт, когда MVRV-перцентиль за 4 года не ниже
 };
 // Короткое имя набора правил для текста: «btc-decision-suite-v3» → «v3».
@@ -1591,8 +1595,14 @@ function floorReturnLine(eng, lead = "") {
   return eng.live?.recovery === "good" ? head : `${head}, как только детектор разворота подтвердится снова`;
 }
 function capExitLine(eng) {
-  const two = mvrvOf(eng).d !== null;
-  return `Пол капитуляции снимается на суточном фиксе, если MVRV-перцентиль поднимется выше ${V3.capitulationPct}${two ? " в любом из двух окон" : ""} (сейчас ${mvrvPair(eng)}${levelNote(eng, "capitulation_floor")}).`;
+  const two = mvrvOf(eng).d !== null, c = eng.cap;
+  if (!c) return `Пол капитуляции снимается на суточном фиксе, если MVRV-перцентиль поднимется выше ${V3.capitulationPct}${two ? " в любом из двух окон" : ""} (сейчас ${mvrvPair(eng)}${levelNote(eng, "capitulation_floor")}).`;
+  // Ревизия 2 набора: снимается на третьем фиксе подряд без «дёшево»; уже прошедшие фиксы названы.
+  return `Пол капитуляции снимается на ${V3.capitulationExitWord} суточном фиксе подряд, где MVRV-перцентиль выше ${V3.capitulationPct}${two ? " в любом из двух окон" : ""} (сейчас ${mvrvPair(eng)}${levelNote(eng, "capitulation_floor")}${c.clear ? `; таких фиксов уже ${c.clear} из ${c.need}` : ""}).`;
+}
+function capFloorOf(raw) {
+  const c = asObject(raw);
+  return c && c.active === true && Number.isInteger(c.clear_fixes) && Number.isInteger(c.need) && c.need > 0 ? { clear: c.clear_fixes, need: c.need } : null;
 }
 // Пол капитуляции требует «дёшево» в ОБОИХ окнах: называется то окно, которому до порога не хватает,
 // и рядом с его числом — цена правила (когда одному окну не хватает, она и есть уровень этого окна).
@@ -1618,7 +1628,7 @@ function undoLines(eng, prevEng, dir, step) {
   if (dir === 0) return [];
   const back = finite(eng.base) ? ` Цель вернётся к ступени режима — ${eng.base}%` : "";
   if (dir > 0) {
-    if (prevEng?.emergency) return ["Аварийный режим вернётся первым же снимком с нарушением целостности рынка"];
+    if (prevEng?.emergency) return ["Аварийный режим вернётся при депеге стейблкоина — первым же снимком, при разбросе цен площадок — вторым снимком подряд"];
     if (eng.overlays.includes("recovery_floor")) return [floorExitLine(eng)];
     if (eng.overlays.includes("capitulation_floor")) return [`${capExitLine(eng)}${back}`];
     if (pendingDowngrade(eng, step.to)) return []; // понижение уже видно — о нём сказано в «что делать»
@@ -2216,6 +2226,8 @@ function btcAllocationEvent({ panel, prevState, prevEng, lastPct, found, resumed
       what: emergencyOn ? "emergency" : emergencyOff ? "emergency_off" : sw ? "suite" : (k.overlay || fs) && regimeMoved ? "both" : k.overlay ? "overlay" : regimeMoved ? "regime" : fs ? "floor_step" : "",
       on: k.on, off: k.off, regime_up: regimeUp, held: heldFull, explained: !!last.cause?.text,
       suite_from: sw ? suiteWord(sw.from) : "", suite_to: sw ? suiteWord(sw.to) : "",
+      // пол капитуляции снимается по трём фиксам (ревизия 2 набора v3) — текст «почему» говорит его правилом
+      cap_exit: !!eng.cap,
     },
     note: "",
   };
@@ -2837,7 +2849,7 @@ function templateComment(ev) {
     // сообщением стояло «обстановка хуже прежней»; аварийное обнуление шло как «уводит часть позиции».
     const f = ev.facts;
     const overlay = OVERLAY_WORD[f.on[0] || f.off[0]] || "оверлей";
-    if (f.what === "emergency") return "Аварийный переключатель срабатывает на нарушение целостности рынка, а не на режим: цель обнуляется сразу и возвращается, как только нарушение уйдёт.";
+    if (f.what === "emergency") return "Аварийный переключатель срабатывает на нарушение целостности рынка, а не на режим: при депеге стейблкоина цель обнуляется сразу, при разбросе цен площадок — когда он держится второй снимок подряд, и возвращается, как только нарушение уйдёт.";
     if (f.what === "emergency_off") return "Нарушение целостности рынка ушло — цель снова задаёт режим.";
     if (f.dir === 0) return "Смена и обратная смена уместились между двумя запусками бота; сейчас цель прежняя.";
     if (f.resumed) return "Пауза снята — панель снова показывает цель.";
@@ -2846,6 +2858,7 @@ function templateComment(ev) {
       ? "Пол восстановления поднялся на ступень: сигнал разворота подтверждён ещё на одном суточном фиксе подряд."
       : "Пол восстановления вернулся на нижнюю ступень: счёт фиксов подряд начат заново.";
     if (f.what === "overlay" && f.on.includes("recovery_floor")) return "Это пол восстановления поверх режима, а не смена режима: он растёт ступенями по суточным фиксам подряд и снимается на фиксе.";
+    if (f.what === "overlay" && f.on.includes("capitulation_floor") && f.cap_exit) return "Это пол капитуляции поверх режима, а не смена режима: он включается на суточном фиксе, а снимается на третьем фиксе подряд без «дёшево».";
     if (f.what === "overlay" && f.on.length) return `Это ${overlay} поверх режима, а не смена режима: он включается и снимается на суточном фиксе.`;
     if (f.what === "overlay") return `Снят ${overlay}; сам режим при этом не менялся.`;
     if (f.what === "both") return "На одном фиксе сошлись смена режима и смена оверлея — цель задаёт то, что сильнее.";
@@ -4391,4 +4404,4 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   });
 }
 
-export { fmtNum, ruMoment, typo, PANEL_TAG, PANEL_URL, LLM_SYSTEM, diff, renderMessage, templateComment, fromSnapshotJSON, snapshotState, llmComments, sentKey, pruneSent, rememberRevised, rememberShown, appendTrend, appendChanges, significance, decisionChanges, thresholdFrom, humanRelease, releaseOf, pingMessage, main, llmInput, strayNumbers, guardCheck, gParseBlocks, guardReview, guardRecord, guardOpsTick, guardWeekLine, guardWeekOf, guardAccessProblem, engineAgrees, trackWarnings, fmtValue, HUMAN, MACRO_CADENCE, KIND_ORDER };
+export { capExitLine, fmtNum, ruMoment, typo, PANEL_TAG, PANEL_URL, LLM_SYSTEM, diff, renderMessage, templateComment, fromSnapshotJSON, snapshotState, llmComments, sentKey, pruneSent, rememberRevised, rememberShown, appendTrend, appendChanges, significance, decisionChanges, thresholdFrom, humanRelease, releaseOf, pingMessage, main, llmInput, strayNumbers, guardCheck, gParseBlocks, guardReview, guardRecord, guardOpsTick, guardWeekLine, guardWeekOf, guardAccessProblem, engineAgrees, trackWarnings, fmtValue, HUMAN, MACRO_CADENCE, KIND_ORDER };
