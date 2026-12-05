@@ -28,7 +28,7 @@
     "conditional": "node scripts/conditional-test.mjs",
     "function": "node scripts/snapshot-function-test.mjs"
   },
-  "version": "2.15.1",
+  "version": "2.16.0",
   "engines": {
     "node": ">=24"
   }
