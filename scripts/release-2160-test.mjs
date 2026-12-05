@@ -118,6 +118,8 @@ const ok = (x, msg = "") => { checks++; assert.ok(x, msg); };
   eq(cftcBranchV3(cot([8.9, 2], [5.9, 6]), 5e8).branch, "basis", "обе причины — подпись basis trade, как у секции (её ветка первая)");
   eq(cftcBranchV3(cot([5, 2], [5, 6]), -1e8), null, "рост шортов при оттоке из ETF — не basis trade и не управляющие");
   eq(cftcBranchV3(cot([5, 2], [4, 2]), 5e8), null, "−1 п.п. у управляющих — в пределах шума");
+  eq(cftcBranchV3(cot([5, 2], [3.5, 2]), 5e8), null, "−1,5 п.п. — ещё не ветка управляющих (порог секции — −2)");
+  eq(cftcBranchV3(cot([5, 2], [2.9, 2]), 5e8).branch, "managers", "−2,1 п.п. — ветка управляющих");
   eq(cftcBranchV3([row(5, 2)], 5e8), null, "меньше пяти отчётов — ветки нет");
 }
 
