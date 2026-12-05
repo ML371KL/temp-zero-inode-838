@@ -282,10 +282,13 @@ function causeOf(a,b){
 }
 const events=S=>arr(S.monitoring?.decision_events).filter(e=>e&&fin(Date.parse(e.t))&&fin(e.target_pct));
 function changeLog(S){
-  const L=arr(S.monitoring?.target_change_log).filter(x=>x&&fin(Date.parse(x.t))&&fin(x.from_pct)&&fin(x.to_pct)).map(x=>({t:x.t,from:x.from_pct,to:x.to_pct,price:fin(x.price)?x.price:null,cause:(x.cause?.text||causeOf({s:x.strategic_from,o:x.overlays_from},{s:x.strategic_to,o:x.overlays_to}))+(x.gate==="closed"?" · при паузе панели":"")}));
+  // on — оверлеи, включённые этой сменой; sFrom — режим до неё: по ним фраза-действие узнаёт пол капитуляции
+  // и возврат из аварийного режима (upNoWait ниже).
+  const turnedOn=(to,from)=>arr(to).filter(o=>!arr(from).includes(o));
+  const L=arr(S.monitoring?.target_change_log).filter(x=>x&&fin(Date.parse(x.t))&&fin(x.from_pct)&&fin(x.to_pct)).map(x=>({t:x.t,from:x.from_pct,to:x.to_pct,price:fin(x.price)?x.price:null,on:turnedOn(x.overlays_to,x.overlays_from),sFrom:x.strategic_from??null,cause:(x.cause?.text||causeOf({s:x.strategic_from,o:x.overlays_from},{s:x.strategic_to,o:x.overlays_to}))+(x.gate==="closed"?" · при паузе панели":"")}));
   // Журнал главнее событий; события дополняют то, что было ДО его первой записи (журнал может начаться с выкладки).
   const ev=events(S),t0=Math.min(...L.map(r=>Date.parse(r.t))),rows=[...L];
-  for(let i=1;i<ev.length;i++)if(ev[i].target_pct!==ev[i-1].target_pct&&Date.parse(ev[i].t)<t0-1e3)rows.push({t:ev[i].t,from:ev[i-1].target_pct,to:ev[i].target_pct,price:null,cause:causeOf({s:ev[i-1].strategic,o:ev[i-1].binding_overlays},{s:ev[i].strategic,o:ev[i].binding_overlays})});
+  for(let i=1;i<ev.length;i++)if(ev[i].target_pct!==ev[i-1].target_pct&&Date.parse(ev[i].t)<t0-1e3)rows.push({t:ev[i].t,from:ev[i-1].target_pct,to:ev[i].target_pct,price:null,on:turnedOn(ev[i].binding_overlays,ev[i-1].binding_overlays),sFrom:ev[i-1].strategic??null,cause:causeOf({s:ev[i-1].strategic,o:ev[i-1].binding_overlays},{s:ev[i].strategic,o:ev[i].binding_overlays})});
   rows.sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));
   rows.forEach((r,i)=>{r.life=rows[i+1]?Date.parse(rows[i+1].t)-Date.parse(r.t):null});
   return rows;
@@ -296,6 +299,11 @@ function changeLog(S){
 // которым монитор меряет линию «исполнение траншами» (monitoring.assumptions.tranched_execution: три транша,
 // по одному в сутки, первый не раньше 06:00 UTC следующих суток). Понижение — сразу: призыв живёт сутки.
 const ACT_DOWN_H=24,WAIT_UP={demand_break:"слом спроса",deleveraging:"делеверидж",overheated_supported:"плечо перегрето"};
+// Пауза добора — для повышений режима. Пол капитуляции включается как раз при сломе спроса (отток из ETF,
+// сжатие стейблкоинов, монеты идут на биржи) — это его назначение, и движок, монитор, бот и проверка на истории
+// исполняют его без паузы. Возврат из аварийного режима восстанавливает цель после сбоя рынка, а не принимает
+// новое решение. Разбор 05.12.2026: при паузе на полу страница велела бы не покупать то, что журнал считает купленным.
+const upNoWait=c=>c?.sFrom==="emergency"?"emergency":arr(c?.on).includes("capitulation_floor")?"capitulation_floor":null;
 const trancheN=c=>Number.isInteger(c?.tranches)&&c.tranches>0&&c.tranches<11?c.tranches:null;
 const trancheRule=S=>{const c=S.monitoring?.assumptions?.tranched_execution||{},h=c.first_not_before_utc_hour;return{n:trancheN(c)||3,hour:fin(h)&&h>=0&&h<24?h:6}};
 function trancheOf(S,now,c){
@@ -310,10 +318,17 @@ function leadOf(S,now){
   const c=changeLog(S).at(-1),ev=events(S),still=`Цель ${pc(t)} без изменений с `;
   // Журнал, не сходящийся с текущей целью, молчит: лучше цель без истории, чем чужая дата.
   if(!c||c.to!==t)return{text:!c&&ev.length&&ev.every(e=>e.target_pct===t)?`${still}${dm(ev[0].t)} — действий нет`:`Цель ${pc(t)}${S.regime?.strategic==="emergency"?" — аварийный режим: выйти из позиции":""}`,cause:null};
-  const up=c.to>c.from,wait=WAIT_UP[S.regime?.tactical],plan=up?trancheOf(S,now,c):null;
+  const up=c.to>c.from,free=up?upNoWait(c):null,wait=free?null:WAIT_UP[S.regime?.tactical],plan=up?trancheOf(S,now,c):null;
   if(up?!plan:!((now-Date.parse(c.t))/36e5<ACT_DOWN_H))return{text:`${still}${dm(c.t)} — действий нет`,cause:`Последняя смена: ${c.from} → ${pc(c.to)}${c.cause?" — "+c.cause:""}`};
-  return{text:`Цель ${up?"поднята":"снижена"} ${c.from} → ${pc(c.to)} ${dm(c.t)} — ${up?(wait?`добор отложен: ${wait}`:"добирать траншами"):c.to===0?"выйти сразу":"долю выше цели сократить сразу"}`,plan:up&&!wait?(plan.next?`Транши: осталось ${plan.left} из ${plan.n}, следующий не раньше ${dmt(plan.next)}`:`Транши: последний из ${plan.n} — с ${dmt(plan.last)}`):null,cause:c.cause?`Причина: ${c.cause}`:null};
+  return{text:`Цель ${up?"поднята":"снижена"} ${c.from} → ${pc(c.to)} ${dm(c.t)} — ${up?(wait?`добор отложен: ${wait}`:"добирать траншами"):c.to===0?"выйти сразу":"долю выше цели сократить сразу"}`,plan:up&&!wait?(plan.next?`Транши: осталось ${plan.left} из ${plan.n}, следующий не раньше ${dmt(plan.next)}`:`Транши: последний из ${plan.n} — с ${dmt(plan.last)}`):null,cause:c.cause?`Причина: ${c.cause}`:null,free};
 }
+
+// СТРОКА ТАКТИКИ под фразой-действием. Тактика, запрещающая докупки, не имеет права стоять рядом с «добирать
+// траншами»: когда добор идёт мимо паузы (пол капитуляции, возврат из аварийного режима), строка называет, что
+// именно добирается, и запрещает только сверх этого.
+const TW={demand_break:"Тактика: слом спроса — докупки на паузе, откаты не выкупать.",deleveraging:"Тактика: делеверидж — повышения не исполнять, пока OI не сброшен и funding не стабилен.",fragile:"Тактика: хрупкая структура — каскад возможен без смены среднесрока; план не опережать.",overheated_supported:"Тактика: плечо перегрето — цену не догонять, повышения после очистки funding и OI.",short_squeeze:"Тактика: условия сквиза — отскок возможен, сверх цели не наращивать.",spot_led:"Тактика: спот ведёт — повышения по плану, частями на откатах.",balanced:"Тактика нейтральна — обычная ребалансировка.",insufficient:"Тактика не рассчитана: не хватает данных.",emergency:"Котировкам и сигналам не доверять до восстановления целостности рынка."};
+const TW_FREE={capitulation_floor:"пол капитуляции добирать по плану траншей, сверх него не докупать",emergency:"цель после аварийного режима вернуть по плану траншей, сверх неё не докупать"};
+function tactLine(S,lead){const t=S.regime?.tactical,w=WAIT_UP[t];return lead?.free&&w&&lead.plan?`Тактика: ${w} — ${TW_FREE[lead.free]}.`:TW[t]||"Тактика: действовать по среднесрочному режиму.";}
 
 // ОВЕРЛЕИ: печатается то, что посчитано, — сами баллы и число дневных закрытий, без слов сильнее расчёта.
 // Ступень пола восстановления набора v3 — из снимка: число фиксов подряд с подтверждённым детектором и её уровень.
@@ -727,7 +742,7 @@ async function pullSnapshot(st,fetchImpl,now){
     return{snap,etag:r.headers?.get?.("etag")||null,okAt:now(),err:null,changed:snap?.generated_at!==st.snap?.generated_at};
   }catch(e){return{...st,err:String(e?.message||e),changed:false}}
 }
-const VIEW={num,sgn,dm,wordOf,changeLog,leadOf,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
+const VIEW={num,sgn,dm,wordOf,changeLog,leadOf,tactLine,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
 /* VIEW:END */
 const $=id=>document.getElementById(id);
 /* Канвасы рисуются вручную, поэтому берут цвета из тех же токенов, что и CSS —
@@ -764,7 +779,6 @@ function render(full=true){
   for(const f of [renderWhy,renderTact,()=>renderStats(now),()=>renderLog(now),()=>renderSources(now),renderBlocks,renderDetectors,renderMethod,renderContrib,renderMonitoring])safe(f);
   const tact=tactOf(S);$("foot").textContent=`Снимок обновляется${tact?` каждые ≈${NB}${tact}${NB}мин`:""}; дневные и недельные ряды меняются реже.`;
 }
-const TW={demand_break:"Тактика: слом спроса — докупки на паузе, откаты не выкупать.",deleveraging:"Тактика: делеверидж — повышения не исполнять, пока OI не сброшен и funding не стабилен.",fragile:"Тактика: хрупкая структура — каскад возможен без смены среднесрока; план не опережать.",overheated_supported:"Тактика: плечо перегрето — цену не догонять, повышения после очистки funding и OI.",short_squeeze:"Тактика: условия сквиза — отскок возможен, сверх цели не наращивать.",spot_led:"Тактика: спот ведёт — повышения по плану, частями на откатах.",balanced:"Тактика нейтральна — обычная ребалансировка.",insufficient:"Тактика не рассчитана: не хватает данных.",emergency:"Котировкам и сигналам не доверять до восстановления целостности рынка."};
 function renderStrategy(now){
 // Браузер только показывает уже принятое сервером решение. Он не пересчитывает аллокацию.
 const D=SNAP.decision||{},el=$("strategy");
@@ -781,7 +795,7 @@ const ladder=[...new Set([...Object.values(POLICY_V1.ladder),...(target==null?[]
 const moved=target!=null&&base!=null&&target!==base?`<div class="sub">режим даёт ${pc(base)} · ${OVL[arr(D.binding_overlays).filter(o=>OVL[o]).at(-1)]||"оверлей"} ${target>base?"поднял":"опустил"} до ${pc(target)}</div>`:"";
 const trig=safe(()=>triggersOf(SNAP,now),[]).map(t=>`<div class="tg"><span class="${t.dir}">${t.dir==="up"?"↑":t.dir==="dn"?"↓":"·"}</span><b>${fin(t.pct)?pc(t.pct):""}</b><span>${t.more?"или ниже — ":""}${esc(t.text)}</span></div>`).join("");
 el.className="strategy "+tone;
-el.innerHTML=`<div class="dial">${unit}<div class="pct ${tone}">${target==null?"—":target+"%"}</div><div class="ladder">${ladder}</div>${moved}<div class="sub">B — ваш потолок позиции в BTC</div></div><div class="act"><div class="eyebrow">Что делать сейчас</div><div class="lead">${esc(lead.text)}</div>${[lead.plan,target!==base&&ov.length?null:lead.cause,...ov,TW[SNAP.regime?.tactical]||"Тактика: действовать по среднесрочному режиму."].filter(Boolean).map(x=>`<div class="warnline">${esc(x)}</div>`).join("")}</div><div class="trig"><div class="eyebrow">Что изменит цель</div>${trig}<div class="ctx">${esc(safe(()=>levelsText(SNAP),""))}</div></div>${res?`<div class="foot"><b>Результат</b> ${esc(res)}</div>`:""}<div class="foot">${esc(executionPolicySentence(SNAP.monitoring?.assumptions?.tranched_execution))}</div>`;
+el.innerHTML=`<div class="dial">${unit}<div class="pct ${tone}">${target==null?"—":target+"%"}</div><div class="ladder">${ladder}</div>${moved}<div class="sub">B — ваш потолок позиции в BTC</div></div><div class="act"><div class="eyebrow">Что делать сейчас</div><div class="lead">${esc(lead.text)}</div>${[lead.plan,target!==base&&ov.length?null:lead.cause,...ov,tactLine(SNAP,lead)].filter(Boolean).map(x=>`<div class="warnline">${esc(x)}</div>`).join("")}</div><div class="trig"><div class="eyebrow">Что изменит цель</div>${trig}<div class="ctx">${esc(safe(()=>levelsText(SNAP),""))}</div></div>${res?`<div class="foot"><b>Результат</b> ${esc(res)}</div>`:""}<div class="foot">${esc(executionPolicySentence(SNAP.monitoring?.assumptions?.tranched_execution))}</div>`;
 return null}
 // Общая шкала ±60 пунктов для всех дорожек; линии порогов и заливка зон приходят из тех же чисел,
 // что и правила, а не из CSS: прежние цветные зоны полосы не совпадали ни с одним порогом движка.

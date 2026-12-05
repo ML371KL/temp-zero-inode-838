@@ -293,7 +293,36 @@ for(const [re,why] of [
     // Журнал, не сходящийся с текущей целью, не подставляет чужую дату.
     assert.equal(plain(V.leadOf(mk({now,events:[[900,"deteriorating",20],[40,"transition",95]]}),now).text),"Цель 45 %");
     // Тактика, запрещающая докупки, не имеет права стоять рядом с «добирать траншами».
-    assert.match(plain(V.leadOf(mk({now,tactical:"demand_break",strategic:"deteriorating",scores:weakDemand,events:[[400,"defensive",5],[2,"deteriorating",20]]}),now).text),/добор отложен: слом спроса$/);
+    const regimeUp=mk({now,tactical:"demand_break",strategic:"deteriorating",scores:weakDemand,events:[[400,"defensive",5],[2,"deteriorating",20]]}),regimeLead=V.leadOf(regimeUp,now);
+    assert.match(plain(regimeLead.text),/добор отложен: слом спроса$/);
+    assert.equal(regimeLead.plan,null,"отложенное повышение режима не показывает план траншей");
+    assert.equal(plain(V.tactLine(regimeUp,regimeLead)),"Тактика: слом спроса — докупки на паузе, откаты не выкупать.");
+    // Пол капитуляции включается при сломе спроса — это его назначение: пауза добора его не касается (разбор
+    // 05.12.2026). Фраза зовёт добирать траншами, план на месте, строка тактики запрещает только сверх пола.
+    for(const tactical of ["demand_break","deleveraging","overheated_supported"]){
+      const floorUp=mk({now,tactical,strategic:"defensive",mvrv:3});
+      assert.equal(floorUp.decision.target_pct,40,"фикстура: пол капитуляции даёт 40 %");
+      floorUp.monitoring.target_change_log=[{t:new Date(now-2*HOUR).toISOString(),from_pct:5,to_pct:40,direction:"up",price:45168,strategic_from:"defensive",strategic_to:"defensive",overlays_from:[],overlays_to:["capitulation_floor"],kind:"overlay",cause:{text:"пол капитуляции включён"}}];
+      const floorLead=V.leadOf(floorUp,now),floorTact=plain(V.tactLine(floorUp,floorLead));
+      assert.match(plain(floorLead.text),/^Цель поднята 5 → 40 % \d\d\.\d\d — добирать траншами$/,`пол капитуляции при «${tactical}» добирается, а не откладывается`);
+      assert.match(plain(floorLead.plan),/^Транши: осталось 3 из 3, следующий не раньше /);
+      assert.match(floorTact,/ — пол капитуляции добирать по плану траншей, сверх него не докупать\.$/);
+      assert.doesNotMatch(floorTact,/на паузе|не исполнять|после очистки/,"строка тактики не запрещает добирать пол");
+      // Пол, включённый раньше, не освобождает от паузы следующее повышение режима.
+      const later=mk({now,tactical,strategic:"transition",mvrv:3});
+      assert.equal(later.decision.target_pct,45,"фикстура: «переходный» выше пола");
+      later.monitoring.target_change_log=[{t:new Date(now-50*HOUR).toISOString(),from_pct:5,to_pct:40,strategic_from:"defensive",strategic_to:"defensive",overlays_from:[],overlays_to:["capitulation_floor"],cause:{text:"пол"}},{t:new Date(now-2*HOUR).toISOString(),from_pct:40,to_pct:45,strategic_from:"defensive",strategic_to:"transition",overlays_from:["capitulation_floor"],overlays_to:[],cause:{text:"режим"}}];
+      assert.match(plain(V.leadOf(later,now).text),/^Цель поднята 40 → 45 % \d\d\.\d\d — добор отложен: /,"повышение режима при паузе тактики по-прежнему откладывается");
+    }
+    // Возврат из аварийного режима восстанавливает цель после сбоя рынка: добирать траншами, без паузы.
+    const back=mk({now,tactical:"demand_break",strategic:"defensive"});
+    back.monitoring.target_change_log=[{t:new Date(now-3*HOUR).toISOString(),from_pct:5,to_pct:0,strategic_from:"defensive",strategic_to:"emergency",overlays_from:[],overlays_to:["emergency_override"],cause:{text:"аварийный режим включён"}},{t:new Date(now-2.75*HOUR).toISOString(),from_pct:0,to_pct:5,strategic_from:"emergency",strategic_to:"defensive",overlays_from:["emergency_override"],overlays_to:[],cause:{text:"аварийный режим снят"}}];
+    const backLead=V.leadOf(back,now);
+    assert.match(plain(backLead.text),/^Цель поднята 0 → 5 % \d\d\.\d\d — добирать траншами$/,"возврат из аварийного режима не откладывается паузой добора");
+    assert.match(plain(V.tactLine(back,backLead)),/^Тактика: слом спроса — цель после аварийного режима вернуть по плану траншей, сверх неё не докупать\.$/);
+    // Без журнала (только decision_events) пол узнаётся по оверлеям решений.
+    const evOnly=mk({now,tactical:"demand_break",strategic:"defensive",mvrv:3,events:[[400,"defensive",5],[2,"defensive",40,["capitulation_floor"]]]});
+    assert.match(plain(V.leadOf(evOnly,now).text),/— добирать траншами$/,"пол капитуляции из decision_events тоже идёт мимо паузы");
 
     // 2.2–2.4. Пол восстановления при «защитном» режиме: первым стоит снятие пола, названы посчитанные баллы, тон — по цели.
     const floor=mk({now,strategic:"defensive",candidate:"transition",hold:40,mvrv:19,recovery:"good",scores:{financial_conditions:0,system_stress:0,liquidity_regime:-0.5,etf_regime:0,stablecoin_regime:-1,network_security:-1,network_activity:0.5,trend_regime:-1},events:[[400,"defensive",5],[1,"defensive",80,["recovery_floor"]]]});
