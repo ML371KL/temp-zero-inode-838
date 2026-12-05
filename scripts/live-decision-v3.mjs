@@ -305,6 +305,8 @@ export function liveInputsV3(calc,at,{integrity=null}={}){
     at:str(at),...rest,bands:Object.fromEntries(Object.entries(snapshot.blocks).map(([k,v])=>[k,BAND(v)])),candidate:str(calc.candidate),
     recovery:{state:recovery_state,anchor:calc.recovery?.anchor===true,supports:num(calc.recovery?.supports)},
     deep_window_used:calc.record?.deep_window_used===true,closed_day:str(calc.record?.observed?.closed_day),
+    // Закрытие этого дня (выпуск 2.16.0): витрина сравнивает его с ценой правила пола капитуляции.
+    closed_close:num(calc.record?.families?.trend?.close),
     detectors:cards&&integrityCard?{...cards,integrity:integrityCard}:cards,
   };
 }
