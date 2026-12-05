@@ -11,7 +11,7 @@ import { POLICY_SUITE_V3, POLICY_SUITE_V3_DECISION_RECORD, policySuiteContractV3
 import { POLICY_V3_CANDIDATE, allocationDecisionV3, evaluateShadowVariantsV1, evaluateV3Inputs } from "../docs/policy-v3-candidate.mjs";
 import { buildDecisionRecordV1, policySuiteDigestV1, sha256 } from "./forward-monitor-v1.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
-import { acceptsSupersededSuiteV3, KNOWN_SUITE_HASHES, LIVE_REGIMES_V3, LIVE_SUITE_ID_V3, buildLiveDecisionV3, fixDiffV3, fixSnapshotV3, liveInputsV3, liveRegimeBirthV3, liveRegimeMetaV3, policySuiteDigestV3, reproduceDecisionV3 } from "./live-decision-v3.mjs";
+import { acceptsSupersededSuiteV3, KNOWN_SUITE_HASHES, LIVE_REGIMES_V3, LIVE_SUITE_ID_V3, SUPERSEDED_PUBLISHED_V3, SUPERSEDED_SUITE_HASHES_V3, buildLiveDecisionV3, fixDiffV3, fixSnapshotV3, liveInputsV3, liveIntegrityCardV3, liveRegimeBirthV3, liveRegimeMetaV3, policySuiteDigestV3, reproduceDecisionV3, supersededMetadataV3, supersededSuiteHashV3 } from "./live-decision-v3.mjs";
 
 const DAY=86_400_000,HOUR=3_600_000,MIN=60_000;
 const T0=Date.parse("2026-11-02T00:00:00.000Z")+(Number(process.env.MONITOR_TEST_DAY_SHIFT)||0)*DAY;
@@ -272,6 +272,52 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
     const junk=liveRegimeMetaV3({decision:{strategic:"defensive"},view:view3,previousMeta:later,now:at(2,6),metrics:{length:1,0:null},calc:calc(familiesOf("defensive"))});
     assert.equal(junk.state,"defensive");assert.ok(junk.fix_diff===null||Array.isArray(junk.fix_diff.families));
   }
+}
+
+
+// ================= 8. Ревизия 2 набора (выпуск 2.16.0) =================
+{
+  // Контракт: ревизия 2, запись решения 05.12.2026, прежняя ревизия известна по хэшу и по опубликованным метаданным.
+  assert.deepEqual([POLICY_SUITE_V3.revision,POLICY_SUITE_V3.revised_at,POLICY_SUITE_V3.decision_engine_revision],[2,"2026-12-05",3]);
+  const rec=policySuiteContractV3().revision_records;
+  assert.deepEqual(rec.map(r=>[r.revision,r.approved_by,r.approved_at]),[[2,"owner","2026-12-05"]]);
+  assert.deepEqual(rec[0].what_changes.map(x=>x.split(":")[0]),["integrity_dispersion_confirmed","capitulation_floor_exit","oi_in_coins"]);
+  assert.ok(/04\.12\.2026/.test(rec[0].basis)&&/policy_v1_frozen/.test(rec[0].unchanged),"основание — эпизод 04.12; прежние правила v1 названы неизменными");
+  const prevHash="8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab";
+  assert.deepEqual([SUPERSEDED_SUITE_HASHES_V3,POLICY_SUITE_V3.superseded_revisions[0].engine_module_sha256],[[prevHash],"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0"]);
+  assert.notEqual(POLICY_SUITE_V3.contract_sha256,prevHash);
+  const contract=policySuiteContractV3();
+  for(const f of ["capitulationFloorStepV3","integrityPartsV3","integrityConfirmStepV3","scoreOiQualityV3"])assert.ok(contract.engine_code[f]?.length>100,`правило ${f} входит в обязательство набора текстом`);
+  // Стартовый снимок выпуска: решение прежней ревизии v3 принимается только в окне и воспроизводится нынешним правилом.
+  const oldRev=clone(drive([[at(0,3),{cand:"defensive"}],[at(0,6),{cand:"defensive",mvrv:8,s:{deep:8,price:"below200w"}}]]).outs[1].decision);
+  oldRev.policy_hash=prevHash;delete oldRev.inputs.capitulation_floor;delete oldRev.inputs.integrity;
+  assert.deepEqual([acceptsSupersededSuiteV3(oldRev),acceptsSupersededSuiteV3(oldRev,{strict:true}),supersededSuiteHashV3(oldRev),reproduceDecisionV3(oldRev).ok],[true,false,prevHash,true]);
+  assert.deepEqual(supersededMetadataV3(oldRev),{suite:{id:POLICY_SUITE_V3.id,contract_sha256:prevHash},policy:SUPERSEDED_PUBLISHED_V3[prevHash].policy,policy_suite:SUPERSEDED_PUBLISHED_V3[prevHash].policy_suite});
+  assert.deepEqual([SUPERSEDED_PUBLISHED_V3[prevHash].policy_suite.contract_sha256,SUPERSEDED_PUBLISHED_V3[prevHash].policy.revision],[prevHash,2]);
+  const current=drive([[at(0,3),{cand:"defensive"}]]).outs[0].decision;
+  assert.deepEqual([acceptsSupersededSuiteV3(current),supersededMetadataV3(current),supersededSuiteHashV3({policy_id:POLICY_SUITE_V3.id,policy_hash:"0".repeat(64)})],[false,null,null],"боевая ревизия и чужой хэш прежними не считаются");
+  assert.equal(reproduceDecisionV3({...oldRev,policy_hash:"1".repeat(64)}).reason,"unknown_suite_or_hash");
+  // Пол капитуляции держится без «дёшево»: запись воспроизводится по inputs.capitulation_floor.
+  const DEAR={cand:"defensive",mvrv:30,s:{deep:30,price:"below200w"}},CHEAPX={cand:"defensive",mvrv:8,s:{deep:8,price:"below200w"}};
+  const hold=drive([[at(0,3),{cand:"defensive"}],[at(0,6),CHEAPX],[at(1,6),DEAR],[at(2,6),DEAR],[at(3,6),DEAR]]).outs.map(o=>o.decision);
+  assert.deepEqual(hold.map(d=>[d.target_pct,d.inputs.cheap,d.inputs.capitulation_floor?.active,d.inputs.capitulation_floor?.clear_fixes]),[[5,null,false,0],[40,true,true,0],[40,false,true,1],[40,false,true,2],[5,false,false,0]]);
+  for(const d of hold.slice(1))assert.equal(verify(d),d.status==="actionable"&&d.inputs.reproducible?"v3_allocation":verify(d));
+  assert.deepEqual([hold[2].regime_targets_pct.defensive,hold[4].regime_targets_pct.defensive],[40,5],"цели режимов — с полом, пока он стоит");
+  const tamperHold=d=>{const x=clone(hold[2]);d(x);return reproduceDecisionV3(x).ok;};
+  assert.deepEqual([tamperHold(x=>{x.inputs.capitulation_floor.active=false;}),tamperHold(x=>{x.inputs.cheap=true;})],[false,true],"пол — по capitulation_floor, а не по «дёшево» фикса");
+  // Авария: «ждёт подтверждения» и аварийная запись взаимоисключающи; «сработал» без аварии — неверная запись.
+  const v1=v1Record(at(1,9)),views=drive([[at(0,3),{}],[at(0,6),{}]]).outs[1].view;
+  const pend={state:"pending",hard:false,by:null,streak:{since:iso(at(1,9)),snapshots:1}};
+  const okPend=buildLiveDecisionV3({generatedAt:iso(at(1,9)),v1Decision:v1,view:views,integrity:pend});
+  assert.deepEqual([okPend.inputs.integrity,reproduceDecisionV3(okPend).ok],[{state:"pending",by:null,streak:{since:iso(at(1,9)),snapshots:1}},true]);
+  const crash=buildLiveDecisionV3({generatedAt:iso(at(1,9)),v1Decision:v1,view:{...views,state:"emergency",target_pct:0,binding_overlays:["emergency_override"]},integrity:{state:"fired",hard:true,by:"dispersion",streak:{since:iso(at(1,8,45)),snapshots:2}}});
+  assert.deepEqual([crash.strategic,crash.target_pct,reproduceDecisionV3(crash).ok],["emergency",0,true]);
+  assert.deepEqual([reproduceDecisionV3({...crash,inputs:{...crash.inputs,integrity:{...crash.inputs.integrity,state:"pending"}}}).ok,reproduceDecisionV3({...okPend,inputs:{...okPend.inputs,integrity:{state:"fired",by:"dispersion",streak:null}}}).reason],[false,"integrity_fired_without_emergency"]);
+  assert.equal(buildLiveDecisionV3({generatedAt:iso(at(1,9)),v1Decision:v1,view:views,integrity:{state:7}}).inputs.integrity,null,"мусор вместо счёта целостности не пишется");
+  // Карточка целостности по боевому правилу.
+  assert.deepEqual(liveIntegrityCardV3(pend),{state:"watch",pending:true,by:null,note:"разброс цен площадок выше порога — ждёт подтверждения следующим снимком; решение не меняется",since:iso(at(1,9)),snapshots:1,logic:liveIntegrityCardV3(pend).logic});
+  assert.deepEqual([liveIntegrityCardV3({state:"fired",by:"depeg",streak:null}).note,liveIntegrityCardV3({state:"calm",by:null,streak:null}).pending,liveIntegrityCardV3(null),liveIntegrityCardV3({state:"неведомо"})],["депег крупного стейблкоина — аварийный режим сразу",false,null,null]);
+  assert.match(liveIntegrityCardV3(pend).logic,/на втором снимке подряд, не раньше чем через 10 минут/);
 }
 
 // ================= 7. Когда допустимо решение прежнего набора =================

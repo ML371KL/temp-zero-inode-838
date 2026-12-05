@@ -80,6 +80,10 @@ try{
     const oiExpected=(13750+60000+38750)/(13000+56000+36500)*100-100,priceExpected=got.pub.price/(P*.97)*100-100;
     assert.ok(Math.abs(c.value_num-oiExpected)<1e-6,`OI обязан сравниваться со снимком сутки назад: ${c.value_num} против ${oiExpected}`);
     assert.equal(c.value,`+${oiExpected.toFixed(1)}% / 24ч`);
+    // «Цена × OI» — тоже в монетах: семидневной базы в этой истории нет, карточка называет OI в BTC.
+    const q=card(got.pub,"oi_quality");
+    assert.deepEqual([q.value,q.delta,/в монетах \(BTC\)/.test(q.note)],["история накапливается","OI 112.5 тыс. BTC",true],"карточка «цена × OI» пересчитана по OI в монетах");
+    assert.ok(got.pub.history.at(-1).raw?.oi_btc_by_venue&&!("oi_by_venue" in got.pub.history.at(-1).raw),"в публикуемой строке истории — OI в монетах");
     assert.equal(c.delta,`цена +${priceExpected.toFixed(1)}% / 24ч`,"цена обязана сравниваться с ТЕМ ЖЕ снимком, а не с закрытием прошлых суток");
     // Пауза публикации: ближайший снимок — 26 часов назад. Подпись называет настоящее окно.
     const gapped=tick({previous:{...previous,history:previous.history.filter(h=>Date.parse(h.t)<now-25*H)}});
@@ -348,6 +352,16 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
   const live=()=>{const s=structuredClone(cold.state);s.mock=false;return s;};
   const base=offlineTick(live());
   assert.equal(base.verify.status,0,`такт без сети на исправном состоянии обязан проходить гейт публикации:\n${base.verify.text}`);
+
+  // ---- П5 (выпуск 2.16.0). Сверка дневных свечей: закрытие дня, расходящееся с Bitstamp и Kraken, — медианой ----
+  {
+    const st=live(),price=st.datasets.market.data.price,day=price.at(-10),refs=price.filter(p=>p.t+DAY<=Date.now()).map(p=>({t:p.t,v:p.t===day.t?p.v*1.06:p.v*1.001}));
+    st.datasets.candle_refs={data:{bitstamp:refs,kraken:refs.map(p=>({t:p.t,v:p.t===day.t?p.v*1.0004:p.v}))},observed_at:new Date(refs.at(-1).t).toISOString(),fetched_at:new Date().toISOString(),source:"Bitstamp · Kraken",source_url:"https://www.bitstamp.net/api/",source_urls:["https://www.bitstamp.net/api/"]};
+    const got=offlineTick(st),w=(got.pub.data_warnings||[]).find(x=>x.code==="daily_close_repaired");
+    assert.equal(got.verify.status,0,got.verify.text);
+    assert.ok(w&&w.value===1&&w.text.includes(new Date(day.t).toISOString().slice(8,10)),`испорченная свеча восстановлена и названа: ${JSON.stringify(w)}`);
+    assert.equal(base.pub.data_warnings?.some(x=>x.code==="daily_close_repaired")??false,false,"без данных сверки ряд как есть");
+  }
 
   // ---- П2 (выпуск 2.16.0). Аварийный режим по разбросу площадок — только вторым снимком подряд ----
   // Кэш спота с разбросом в группе USD (Coinbase на 5 % ниже остальных, ≈ 526 б.п.; депега нет): замок v1

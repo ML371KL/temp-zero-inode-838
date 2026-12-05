@@ -3,7 +3,7 @@
 // policy-v3-candidate-test, проводку в сборщике — collector-e2e-test. Подключается из unit-test.mjs.
 import assert from "node:assert/strict";
 import { reconcileDailyClosesV1, parseKrakenOhlc, validateCandleRefs, dailyCloseRepairWarning, withOiInCoinsV3, DAILY_CLOSE_TOLERANCE, buildDataWarningsV1,
-  parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC, ETF_LEG_NAMES } from "./fetch-snapshot.mjs";
+  parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC, ETF_LEG_NAMES, cftcBranchV3 } from "./fetch-snapshot.mjs";
 
 const DAY = 86_400_000, d = s => Date.parse(`${s}T00:00:00Z`);
 let checks = 0;
@@ -107,4 +107,18 @@ const ok = (x, msg = "") => { checks++; assert.ok(x, msg); };
   eq(issuerReserveSeriesV1(funds, price, d("2026-12-02") + 12 * 3_600_000).map(p => p.t), [d("2026-11-30"), d("2026-12-01")], "закрытие 02.12 ещё не наступило");
 }
 
-console.log(`Release 2.16.0 data-layer tests OK: ${checks} checks — daily close reconciliation, OI in coins, ETF issuer leg`);
+
+// ---------- П7. Ветка балла −1 семьи CFTC ----------
+{
+  // Отчёт на 01.12.2026: управляющие 5,86 % OI (−3 п.п. за 4 недели), фонды с плечом нетто-шорт 5,28 % (сворачивались).
+  const row = (assetNet, levShort) => ({ oi: 1000, assetLong: 500 + assetNet * 5, assetShort: 500 - assetNet * 5, levLong: 500 - levShort * 5, levShort: 500 + levShort * 5 });
+  const cot = (from, to) => [row(...from), row(0, 0), row(0, 0), row(0, 0), row(...to)];
+  eq(cftcBranchV3(cot([8.9, 20], [5.9, 5.3]), -6.6e9).branch, "managers", "управляющие сократили нетто-лонг, ETF в оттоке — своя ветка");
+  eq(cftcBranchV3(cot([5, 2], [5, 6]), 5e8).branch, "basis", "шорты фондов с плечом +4 п.п. при притоке в ETF — basis trade");
+  eq(cftcBranchV3(cot([8.9, 2], [5.9, 6]), 5e8).branch, "basis", "обе причины — подпись basis trade, как у секции (её ветка первая)");
+  eq(cftcBranchV3(cot([5, 2], [5, 6]), -1e8), null, "рост шортов при оттоке из ETF — не basis trade и не управляющие");
+  eq(cftcBranchV3(cot([5, 2], [4, 2]), 5e8), null, "−1 п.п. у управляющих — в пределах шума");
+  eq(cftcBranchV3([row(5, 2)], 5e8), null, "меньше пяти отчётов — ветки нет");
+}
+
+console.log(`Release 2.16.0 data-layer tests OK: ${checks} checks — daily close reconciliation, OI in coins, ETF issuer leg, CFTC branch label`);

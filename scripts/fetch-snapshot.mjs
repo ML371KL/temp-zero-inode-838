@@ -1896,17 +1896,23 @@ function presentOiInCoinsV3(metrics){
 // управляющих больше чем на 2 п.п. OI за четыре недели. Подпись секции одна — про basis trade. Здесь ветка
 // определяется заново тем же счётом и, если причина — управляющие, подпись и пояснение заменяются.
 // Балл и голос — ровно те, что поставила секция.
+// Ветка балла −1 семьи CFTC — тем же счётом, что в запертой секции: "basis" (шорты фондов с плечом за четыре
+// недели +3 п.п. OI при притоке в ETF за 20 дней), "managers" (нетто-лонг управляющих −2 п.п. OI), иначе null.
+function cftcBranchV3(cotRaw,etf20){
+  const rows=Array.isArray(cotRaw)?cotRaw:[],cLast=last(rows),c4=rows.length>4?rows[rows.length-5]:null;
+  if(!cLast?.oi||!c4?.oi)return null;
+  const assetNet=(cLast.assetLong-cLast.assetShort)/cLast.oi*100,levShort=(cLast.levShort-cLast.levLong)/cLast.oi*100;
+  const asset4=assetNet-(c4.assetLong-c4.assetShort)/c4.oi*100,lev4=levShort-(c4.levShort-c4.levLong)/c4.oi*100;
+  if(finite(lev4)&&lev4>3&&finite(etf20)&&Number(etf20)>0)return{branch:"basis",asset4,lev4};
+  return finite(asset4)&&asset4<-2?{branch:"managers",asset4,lev4}:null;
+}
 function relabelCftcBranchV3(metrics){
   const m=metrics.find(x=>x?.id==="institutional_quality");
   if(!m||m.score!==-1)return metrics;
-  const cotRaw=data("cftc")||[],cLast=last(cotRaw),c4=cotRaw.length>4?cotRaw[cotRaw.length-5]:null;
-  if(!cLast?.oi||!c4?.oi)return metrics;
-  const assetNet=(cLast.assetLong-cLast.assetShort)/cLast.oi*100,levShort=(cLast.levShort-cLast.levLong)/cLast.oi*100;
-  const asset4=assetNet-(c4.assetLong-c4.assetShort)/c4.oi*100,lev4=levShort-(c4.levShort-c4.levLong)/c4.oi*100,etf20=getM(metrics,"etf_20d")?.value_num;
-  const basis=finite(lev4)&&lev4>3&&finite(etf20)&&Number(etf20)>0;
-  if(basis||!(finite(asset4)&&asset4<-2))return metrics;
+  const b=cftcBranchV3(data("cftc")||[],getM(metrics,"etf_20d")?.value_num);
+  if(b?.branch!=="managers")return metrics;
   m.value="управляющие сокращают длинную позицию";
-  m.note=`CFTC CME futures-only. Балл −1: нетто-лонг управляющих (asset managers) за четыре недели сократился на ${Math.abs(asset4).toFixed(1)} п.п. OI. Подпись «ETF-поток частично похож на basis trade» ставится другой ветке того же балла — росту шортов фондов с плечом при притоке в ETF.`;
+  m.note=`CFTC CME futures-only. Балл −1: нетто-лонг управляющих (asset managers) за четыре недели сократился на ${Math.abs(b.asset4).toFixed(1)} п.п. OI. Подпись «ETF-поток частично похож на basis trade» ставится другой ветке того же балла — росту шортов фондов с плечом при притоке в ETF.`;
   return metrics;
 }
 function bcSeries(id){return series(data("blockchain_onchain")?.[id]||[]);}
@@ -2913,4 +2919,4 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
 }
 // Выпуск 2.16.0: чистые функции новых слоёв данных (сверка дневных свечей, OI в монетах) — для тестов.
 export { reconcileDailyClosesV1, parseKrakenOhlc, validateCandleRefs, dailyCloseRepairWarning, withOiInCoinsV3, DAILY_CLOSE_TOLERANCE,
-  parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC };
+  parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC, cftcBranchV3 };
