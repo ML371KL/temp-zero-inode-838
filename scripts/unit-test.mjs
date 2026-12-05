@@ -878,7 +878,7 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
   eq(reviveSplicedDays(canon(2),cached,{maxDays:1}),null,"и подчиняется тому же остатку предела");
 
   // --- ноги и разбор ответа The Block ---
-  eq(ETF_LEG_NAMES,["The Block","The Block (tbstat)","SosoValue"],"ноги источника ETF публикуются в порядке резервов");
+  eq(ETF_LEG_NAMES,["The Block","The Block (tbstat)","SosoValue","Эмитенты (btcetfdata)"],"ноги источника ETF публикуются в порядке резервов");
   const points=[{Timestamp:1791288000,Result:118800000},{Timestamp:1791374400,Result:-487100000}],jf={Frequency:"Daily",Series:{"Total Net Flow":{Data:points}}};
   const want=[{t:1791288000000,v:118800000},{t:1791374400000,v:-487100000}];
   eq(parseEtfFlowJson(JSON.stringify({ok:true,status:"success",message:"Success!",data:{chart:{id:274646,jsonFile:jf},meta:{}},error:""})),want,"новый конверт chart-API (/api/tbco/…) разбирается");
@@ -1351,5 +1351,8 @@ if(fail.length){console.error("Unit tests failed:\n- "+fail.join("\n- "));proces
 // Observation freshness rejects future-dated data as well as stale data.
 assert.equal(validObservationAge({observed_at:new Date(Date.now()+2*3600000).toISOString()},24*3600000),false,"future observation rejected");
 assert.equal(validObservationAge({observed_at:new Date(Date.now()-2*3600000).toISOString()},24*3600000),true,"fresh observation accepted");
+
+// Выпуск 2.16.0: слои данных новой версии (сверка дневных свечей, OI в монетах, нога эмитентов ETF).
+await import("./release-2160-test.mjs");
 
 console.log("Unit tests OK");

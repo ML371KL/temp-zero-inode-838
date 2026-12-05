@@ -389,7 +389,7 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
     const etf=base.pub.sources.etf;
     assert.equal(etf.state,"stale");
     assert.match(etf.error,/^ETF flows unavailable: /,"источник отказал целиком: ни зеркал, ни кэша канона, ни резерва");
-    assert.deepEqual(etf.legs?.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"]],"ноги публикуются и тогда, когда источник отказал целиком");
+    assert.deepEqual(etf.legs?.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"],["Эмитенты (btcetfdata)","fail"]],"ноги публикуются и тогда, когда источник отказал целиком");
     assert.ok(etf.legs.every(l=>/HTTP 503/.test(l.error)),"у каждой отказавшей ноги названа причина");
     assert.ok(etf.legs.every(l=>l.since===base.pub.generated_at),"и начало серии отказов — этот такт");
     assert.deepEqual(optionalSnapshotProblemsV1(base.pub),[],"ноги отказавшего источника проходят контракт снимка");

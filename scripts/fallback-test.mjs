@@ -429,7 +429,8 @@ catch(e){console.log(JSON.stringify({ok:false,error:String(e&&e.message||e),legs
     assert.equal(c.canon_last,new Date(day(1)).toISOString(),"кэш канона обязан кончаться там же, где кончался живой канон");
     assert.equal(c.held,1);assert.equal(c.partial,true,"работа на кэше по-прежнему помечается неполной");
     assert.equal(c.canon_days.find(x=>x.t===D).at,regA.at,"кэш не пополняет реестр и не освежает метки");
-    assert.deepEqual(c.legs.map(l=>l.state),["fail","fail","fail"]);
+    // Четвёртая нога — эмитенты (выпуск 2.16.0): сети нет, она тоже отказывает.
+    assert.deepEqual(c.legs.map(l=>l.state),["fail","fail","fail","fail"]);
 
     // 4. СРОК. 119 часов от первого принятия — день держится; 121 час — срок истёк, ряд честно
     //    возвращается к живому канону, и пакет помечен. Срок двигается подменой метки принятия.
@@ -512,7 +513,7 @@ catch(e){console.log(JSON.stringify({ok:false,error:String(e&&e.message||e),legs
     // 8. Не ответил никто, и кэша нет: отказ уносит с собой состояние ног — его публикует loadDataset.
     const dead=etfRun({});
     assert.equal(dead.ok,false);assert.match(dead.error,/ETF flows unavailable/);
-    assert.deepEqual(dead.legs.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"]]);
+    assert.deepEqual(dead.legs.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"],["Эмитенты (btcetfdata)","fail"]]);
     assert.ok(dead.legs.every(l=>/HTTP 503/.test(l.error)),"у каждой отказавшей ноги названа причина");
     // Отказ, упакованный chart-API в HTTP 200, — тоже отказ ноги, а не пустой ряд.
     const wrapped=etfRun({chart:{ok:false,status:"error",error:"Internal error"},tbstat:0});

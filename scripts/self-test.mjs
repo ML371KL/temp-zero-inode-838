@@ -59,6 +59,8 @@ const sourceMaxAgeH={
   tga_daily:24*6,sth_onchain:24*5,gold:24*5,
   // Вся история MVRV для теневого кандидата v3: ряд дневной, обновляется раз в сутки.
   mvrv_deep:24*5,
+  // Закрытия Bitstamp и Kraken для сверки дневных свечей Coinbase (выпуск 2.16.0); отказ решение не деградирует.
+  candle_refs:24*5,
 };
 
 if(s.schema!==3)fail.push("schema must be 3");

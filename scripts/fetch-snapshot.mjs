@@ -73,6 +73,7 @@ const SOURCE_URLS = {
   coinbase: "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker",
   coinbase_candles: "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles",
   kraken: "https://docs.kraken.com/api-reference/market-data/get-ticker-information",
+  kraken_ohlc: "https://docs.kraken.com/api-reference/market-data/get-ohlc-data",
   kraken_futures: "https://docs.kraken.com/api-reference/market-data/get-tickers",
   gemini: "https://developer.gemini.com/trading/rest-api/market-data/get-ticker",
   blockchain: "https://www.blockchain.com/explorer/api/charts_api",
@@ -81,6 +82,7 @@ const SOURCE_URLS = {
   bitview: "https://bitview.space/api",
   fiscaldata: "https://fiscaldata.treasury.gov/api-documentation/",
   sosovalue: "https://sosovalue.gitbook.io/soso-value-api-doc",
+  btcetfdata: "https://btcetfdata.com/api",
 };
 const SOURCE_URL_GROUPS = {
   derivatives: [SOURCE_URLS.deribit, SOURCE_URLS.kraken_futures, SOURCE_URLS.okx, SOURCE_URLS.hyperliquid],
@@ -824,7 +826,89 @@ const ETF_BLOCK_MIRRORS = [
 ];
 // Ноги источника потоков ETF в порядке публикации. Состояние каждой уходит в sources.etf.legs: раньше
 // два мёртвых эндпоинта из трёх выглядели как state:"ok" с текстом в поле error.
-const ETF_LEG_NAMES = [...ETF_BLOCK_MIRRORS.map(m=>m.name),"SosoValue"];
+// НОГА «ЭМИТЕНТЫ» (выпуск 2.16.0). С 09.11.2026 потоки идут с одного источника из трёх (зеркало tbstat;
+// chart-API The Block — 404, SosoValue — 403), Farside из скрипта закрыт проверкой Cloudflare. Вторая,
+// независимая нога — запасы фондов в BTC, которые публикуют сами эмитенты (сводно — btcetfdata.com, без
+// ключа; /charts/<тикер> — история [[unix-время, BTC]]). Семь фондов из двенадцати канона — IBIT, FBTC, BITB,
+// GBTC, BTC, ARKB, HODL — это 97–99 % дневных потоков; пяти мелких (EZBC, BTCW, BTCO, BRRR, MSBT) там нет.
+// Запас, датированный днём D, у GBTC, BTC (mini), ARKB и HODL отражает поток предыдущего торгового дня (T+1),
+// у IBIT, FBTC, BITB — потока дня D (сверено на 250 днях 2026 года: корреляция 0,97–1,00). Роль ноги —
+// перекрёстная проверка канона (расхождение — предупреждение данных) и резерв третьей ступени: если нет ни
+// канона, ни его кэша, ни SosoValue, ряд строится из запасов × цена закрытия дня. Опрос — раз в шесть часов.
+const ETF_ISSUER_LEG = "Эмитенты (btcetfdata)";
+const ETF_ISSUER_URL = "https://btcetfdata.com";
+const ETF_ISSUER_FUNDS = Object.freeze({ IBIT:0, FBTC:0, BITB:0, GBTC:1, BTC:1, ARKB:1, HODL:1 });
+const ETF_ISSUER_REFRESH_MS = 6*HOUR;
+// Допуск сверки за день: на 95 полных днях 07–12.2026 разница «весь канон − семь фондов эмитентов» в BTC —
+// медиана 164, 90-й перцентиль 579, максимум 1 171 BTC; 25 % — запас на дни очень больших потоков.
+const ETF_ISSUER_TOLERANCE_BTC = 1500, ETF_ISSUER_TOLERANCE_SHARE = 0.25;
+const ETF_LEG_NAMES = [...ETF_BLOCK_MIRRORS.map(m=>m.name),"SosoValue",ETF_ISSUER_LEG];
+// Ответ /charts/<тикер>: [[unix-секунды, BTC], …] — день UTC, последняя запись за день; мусор и будущее — вон.
+function parseIssuerHoldings(j){
+  const rows=(Array.isArray(j)?j:[]).map(r=>Array.isArray(r)&&finite(r[0])&&finite(r[1])?{t:Date.parse(dayKey(Number(r[0])*1000)+"T00:00:00Z"),v:Number(r[1])}:null)
+    .filter(x=>x&&finite(x.t)&&x.v>=0&&x.v<2e6&&x.t<=NOW).sort((a,b)=>a.t-b.t);
+  return rows.filter((p,i)=>i===rows.length-1||rows[i+1].t!==p.t);
+}
+async function fetchEtfIssuerHoldings(){
+  const funds={};
+  for(const name of Object.keys(ETF_ISSUER_FUNDS)){
+    const rows=parseIssuerHoldings(await request(`${ETF_ISSUER_URL}/charts/${name}`,{tries:2}));
+    if(rows.length<200)throw new Error(`${name}: история запасов слишком коротка (${rows.length})`);
+    if(NOW-last(rows).t>10*DAY)throw new Error(`${name}: последний запас за ${dayKey(last(rows).t)}`);
+    funds[name]=rows;
+    await sleep(150);
+  }
+  return funds;
+}
+// Дневной поток семи фондов в BTC по дням потока: изменение запаса между соседними записями фонда, у фондов
+// T+1 — днём предыдущей записи. complete — день, за который отчитались все семь фондов.
+function issuerFlowDaysV1(funds){
+  const out=new Map(),names=Object.keys(ETF_ISSUER_FUNDS);
+  for(const name of names){
+    const rows=(Array.isArray(funds?.[name])?funds[name]:[]).map(p=>({t:Number(p?.t),v:Number(p?.v)})).filter(p=>finite(p.t)&&finite(p.v)).sort((a,b)=>a.t-b.t);
+    for(let i=1;i<rows.length;i++){
+      const day=dayKey(ETF_ISSUER_FUNDS[name]?rows[i-1].t:rows[i].t);
+      if([0,6].includes(new Date(Date.parse(day+"T00:00:00Z")).getUTCDay()))continue;
+      const cur=out.get(day)||{btc:0,n:0};cur.btc+=rows[i].v-rows[i-1].v;cur.n++;out.set(day,cur);
+    }
+  }
+  for(const v of out.values())v.complete=v.n===names.length;
+  return out;
+}
+const closedCloses=(price,now)=>new Map((price||[]).map(p=>({t:Number(p?.t),v:Number(p?.v)})).filter(p=>finite(p.t)&&p.t+DAY<=now&&sanePrice(p.v)).map(p=>[dayKey(p.t),p.v]));
+// Сверка канона с запасами эмитентов на последнем полном дне, который есть в обоих рядах и не старше 10 суток.
+// Канон — доллары всех фондов; переводится в BTC ценой закрытия дня.
+function etfIssuerCheckV1({canon,funds,price,now=NOW}={}){
+  const flows=issuerFlowDaysV1(funds),canonBy=new Map((canon||[]).map(p=>[dayKey(Number(p?.t)),Number(p?.v)])),closes=closedCloses(price,now);
+  const day=[...flows.entries()].filter(([d,f])=>f.complete&&finite(canonBy.get(d))&&finite(closes.get(d))).map(([d])=>d).sort().at(-1);
+  if(!day||now-Date.parse(day+"T00:00:00Z")>10*DAY)return null;
+  const canonBtc=canonBy.get(day)/closes.get(day),issuerBtc=flows.get(day).btc,diff=canonBtc-issuerBtc,tolerance=Math.max(ETF_ISSUER_TOLERANCE_BTC,ETF_ISSUER_TOLERANCE_SHARE*Math.abs(canonBtc));
+  return{day,canon_btc:Math.round(canonBtc),issuer_btc:Math.round(issuerBtc),diff_btc:Math.round(diff),tolerance_btc:Math.round(tolerance),ok:Math.abs(diff)<=tolerance};
+}
+function etfIssuerWarningV1(check){
+  if(!check||check.ok!==false)return null;
+  const btc=v=>`${v<0?"−":"+"}${String(Math.abs(Math.round(v))).replace(/\B(?=(\d{3})+(?!\d))/g," ")}`,day=`${check.day.slice(8,10)}.${check.day.slice(5,7)}`;
+  return{source:"etf",code:"etf_issuer_mismatch",value:check.diff_btc,threshold:check.tolerance_btc,
+    text:`Потоки ETF за ${day} расходятся с запасами эмитентов: канон ${btc(check.canon_btc)} BTC, эмитенты ${btc(check.issuer_btc)} BTC (семь фондов) — разница больше допуска`,affects:["etf_regime","etf_20d"]};
+}
+// Ряд третьей ступени резерва: поток полных дней × цена закрытия дня, доллары — как у канона.
+function issuerReserveSeriesV1(funds,price,now=NOW){
+  const closes=closedCloses(price,now);
+  return [...issuerFlowDaysV1(funds).entries()].filter(([d,f])=>f.complete&&finite(closes.get(d))).map(([d,f])=>({t:Date.parse(d+"T00:00:00Z"),v:f.btc*closes.get(d)})).sort((a,b)=>a.t-b.t);
+}
+// Опрос ноги раз в шесть часов; после отказа — не чаще раза в час, и запасы последней удачной загрузки
+// служат сверке и резерву ещё трое суток.
+async function etfIssuerLayer(prevEtf,errors,leg){
+  const cached=prevEtf?.issuer&&typeof prevEtf.issuer==="object"?prevEtf.issuer:null,at=Date.parse(cached?.at||""),tried=Date.parse(cached?.attempt_at||"");
+  if(cached?.funds&&!cached.error&&at<=NOW+HOUR&&NOW-at<ETF_ISSUER_REFRESH_MS){leg(ETF_ISSUER_LEG);return cached;}
+  if(cached?.error&&tried<=NOW+HOUR&&NOW-tried<HOUR){leg(ETF_ISSUER_LEG,cached.error);return cached;}
+  try{const funds=await fetchEtfIssuerHoldings();leg(ETF_ISSUER_LEG);return{funds,at:iso(NOW),attempt_at:iso(NOW)};}
+  catch(e){
+    const message=String(e?.message||e).slice(0,160),usable=cached?.funds&&at<=NOW+HOUR&&NOW-at<3*DAY;
+    errors.push(`${ETF_ISSUER_LEG}: ${message}`);leg(ETF_ISSUER_LEG,message);
+    return{...(usable?{funds:cached.funds,at:cached.at}:{}),attempt_at:iso(NOW),error:message};
+  }
+}
 async function fetchEtfFlows(){
   const errors=[],prevEtf=previous?.datasets?.etf||null;
   const legs=ETF_LEG_NAMES.map(name=>({name,state:"fail",error:"не опрашивался"}));
@@ -833,6 +917,9 @@ async function fetchEtfFlows(){
     const x=legs.find(l=>l.name===name);if(!x)return;
     if(error){x.state="fail";x.error=String(error).slice(0,160);}else{x.state="ok";delete x.error;}
   };
+  // Нога эмитентов: сверка канона и резерв третьей ступени. Её отказ ряд не трогает.
+  let issuer=null;
+  try{issuer=await etfIssuerLayer(prevEtf,errors,leg);}catch(e){leg(ETF_ISSUER_LEG,String(e?.message||e));}
   // Сборка ряда поверх основы канона — живой (live) или взятой из кэша прошлого прогона. Порядок
   // слоёв: удержанные дни канона, затем дополняющий слой SosoValue поверх них, затем проверки.
   const assemble=async({canon,canonName,live})=>{
@@ -890,7 +977,7 @@ async function fetchEtfFlows(){
     return{data:series,observed_at:iso(lastT),source,source_url:SOURCE_URLS.theblock,
       source_urls:spliced?[SOURCE_URLS.theblock,SOURCE_URLS.sosovalue]:[SOURCE_URLS.theblock],
       errors,spliced,held:carry.days.length||undefined,fresh_probe:probe,spliced_cache:cache||undefined,
-      canon_last:iso(edge),canon_days:registry,legs,partial:(!live||degraded.degraded||missing.length>0)||undefined};
+      canon_last:iso(edge),canon_days:registry,legs,issuer:issuer||undefined,partial:(!live||degraded.degraded||missing.length>0)||undefined};
   };
   // Зеркала опрашиваются параллельно: последовательный обход удвоил бы задержку ради данных,
   // которые нужны одновременно для сравнения свежести.
@@ -950,8 +1037,17 @@ async function fetchEtfFlows(){
     leg("SosoValue");
     errors.push(`ни канона, ни его кэша: ряд взят у SosoValue целиком, история ${series.length} дн вместо ~630, перцентили потоков смещены`);
     return{data:series,observed_at:iso(last(series).t),source:"SosoValue",source_url:SOURCE_URLS.sosovalue,source_urls:[SOURCE_URLS.sosovalue],errors,
-      canon_days:updateCanonRegistry(prevEtf?.canon_days,null,null),legs,partial:true};
+      canon_days:updateCanonRegistry(prevEtf?.canon_days,null,null),legs,issuer:issuer||undefined,partial:true};
   }catch(e){const message=String(e?.message||e);errors.push(`SosoValue (резервный источник): ${message}`);leg("SosoValue",message);}
+  // РЕЗЕРВ ТРЕТЬЕЙ СТУПЕНИ (выпуск 2.16.0): запасы семи фондов у эмитентов × цена закрытия дня. Цена — ряд
+  // рынка прошлого прогона (наборы грузятся параллельно); пяти мелких фондов канона в нём нет.
+  try{
+    const series=issuer?.funds?issuerReserveSeriesV1(issuer.funds,previous?.datasets?.market?.data?.price):[];
+    if(!validateEtfSeries(series))throw new Error(`ряд из запасов эмитентов не прошёл ETF-контракт (${series.length} строк)`);
+    errors.push(`ни канона, ни его кэша, ни SosoValue: ряд — запасы семи фондов у эмитентов × цена закрытия (${series.length} дн), без EZBC, BTCW, BTCO, BRRR, MSBT`);
+    return{data:series,observed_at:iso(last(series).t),source:"Эмитенты (btcetfdata)",source_url:SOURCE_URLS.btcetfdata,source_urls:[SOURCE_URLS.btcetfdata],errors,
+      canon_days:updateCanonRegistry(prevEtf?.canon_days,null,null),legs,issuer,partial:true};
+  }catch(e){errors.push(`эмитенты (резерв третьей ступени): ${String(e?.message||e).slice(0,160)}`);}
   // Состояние ног уезжает вместе с отказом: loadDataset публикует его и тогда, когда ряд взят из
   // кэша прошлого прогона (state "stale") или его нет вовсе.
   const failure=new Error(`ETF flows unavailable: ${errors.join("; ")}`);
@@ -1371,6 +1467,68 @@ function repairExchangeFlowsV1(by){
 // Восстановленный вид пакета запоминается на сам объект пакета: один расчёт на такт, а подмена пакета
 // (новый сбор, резерв из кэша, тест) сама даёт новый расчёт.
 const cmRepairMemo=new WeakMap();
+// СВЕРКА ДНЕВНЫХ СВЕЧЕЙ (выпуск 2.16.0). Ряд цены берётся у Coinbase целиком, Bitstamp раньше подменял его
+// только при полном отказе Coinbase. 13.11.2026 в ряд попала испорченная свеча Coinbase: close = low =
+// 64 113,26 $, а настоящее закрытие — 68 236,54 $ (минутные свечи самого Coinbase; Bitstamp 68 225,90,
+// Kraken 68 235,90). Теперь каждый ЗАКРЫТЫЙ день сверяется с закрытиями Bitstamp и Kraken того же дня:
+// расхождение с их медианой больше 0,5 % — закрытием дня становится медиана площадок (с тремя площадками —
+// средняя из трёх, с двумя — их среднее), а день попадает в предупреждения данных. Восстановление — при
+// чтении, вне замка (по образцу repairExchangeFlowsV1): пакет Coinbase и его хэш винтажа не трогаются, правило
+// семей прежнее, исправлен вход. Открытые сутки (живая цена) и свечи из будущего не сверяются и не берутся.
+const DAILY_CLOSE_TOLERANCE = 0.005;
+function reconcileDailyClosesV1(price,refs,now=NOW){
+  const rows=(price||[]).map(p=>({t:Number(p.t),v:Number(p.v)})),repaired=[];
+  const closed=list=>new Map((Array.isArray(list)?list:[]).map(p=>({t:Number(p?.t),v:Number(p?.v)})).filter(p=>finite(p.t)&&p.t+DAY<=now&&sanePrice(p.v)).map(p=>[dayKey(p.t),p.v]));
+  const bitstamp=closed(refs?.bitstamp),kraken=closed(refs?.kraken);
+  if(!bitstamp.size&&!kraken.size)return{series:rows,repaired};
+  const out=rows.map(p=>{
+    if(!finite(p.t)||p.t+DAY>now||!sanePrice(p.v))return p;
+    const day=dayKey(p.t),others=[bitstamp.get(day),kraken.get(day)].filter(finite);
+    const ref=others.length?median(others):null;
+    if(ref===null||Math.abs(p.v-ref)<=DAILY_CLOSE_TOLERANCE*ref)return p;
+    const v=median([p.v,...others]);
+    repaired.push({day,from:p.v,to:v,bitstamp:bitstamp.get(day)??null,kraken:kraken.get(day)??null});
+    return{...p,v};
+  });
+  return{series:out,repaired};
+}
+const marketRepairMemo=new WeakMap();
+function marketRepaired(){
+  const m=data("market");
+  if(!m||typeof m!=="object")return{data:m,repaired:[]};
+  if(!marketRepairMemo.has(m)){
+    let value={data:m,repaired:[]};
+    try{const r=reconcileDailyClosesV1(series(m.price||[]),data("candle_refs"));value={data:{...m,price:r.series},repaired:r.repaired};}catch{}
+    marketRepairMemo.set(m,value);
+  }
+  return marketRepairMemo.get(m);
+}
+// Закрытия Bitstamp (вся глубина ряда цены) и Kraken (у Kraken дневные свечи — последние ~720 суток) для
+// сверки. Закрытый день не меняется, поэтому в кэше со вчерашним днём к площадкам не ходят вовсе.
+function parseKrakenOhlc(j){
+  const rows=Object.entries(j?.result||{}).find(([k,v])=>k!=="last"&&Array.isArray(v))?.[1]||[];
+  return rows.map(r=>({t:Number(r?.[0])*1000,v:Number(r?.[4])})).filter(x=>finite(x.t)&&sanePrice(x.v)).map(x=>({t:Date.parse(dayKey(x.t)+"T00:00:00Z"),v:x.v}));
+}
+function validateCandleRefs(d){return Array.isArray(d?.bitstamp)&&d.bitstamp.length>=300&&d.bitstamp.every(p=>finite(p?.t)&&sanePrice(p?.v));}
+async function fetchCandleRefs(cached){
+  if(cached&&validateCandleRefs(cached.data)&&dailySeriesIsCurrent(cached.observed_at))return UNCHANGED;
+  const errors=[],bitstamp=closedDaysOnly(await fetchBitstampHistory(1825));
+  const kr=await settled("kraken ohlc",()=>krakenRequest("https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1440"));
+  const kraken=kr.ok?closedDaysOnly(parseKrakenOhlc(kr.value)):[];
+  if(!kr.ok)errors.push(`Kraken OHLC: ${kr.error}`);else if(!kraken.length)errors.push("Kraken OHLC: пустой ряд");
+  if(bitstamp.length<300)throw new Error(`Bitstamp history too short: ${bitstamp.length}`);
+  return{data:{bitstamp,kraken},observed_at:iso(last(bitstamp).t),source:"Bitstamp · Kraken",source_url:SOURCE_URLS.bitstamp,source_urls:[SOURCE_URLS.bitstamp,SOURCE_URLS.kraken_ohlc],partial:errors.length>0,errors};
+}
+// Предупреждение данных о восстановленных днях: за последние 400 суток (в них — все окна, по которым
+// считаются тренд, средние и волатильность последнего года); называются три последних дня.
+function dailyCloseRepairWarning(repaired,now=NOW){
+  const recent=(repaired||[]).filter(r=>Date.parse(r.day+"T00:00:00Z")>=now-400*DAY);
+  if(!recent.length)return null;
+  const fmt=v=>String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g," "),last3=recent.slice(-3).map(r=>`${r.day.slice(8,10)}.${r.day.slice(5,7)}.${r.day.slice(0,4)} (${fmt(r.from)} → ${fmt(r.to)} $)`);
+  return{source:"market",code:"daily_close_repaired",value:recent.length,threshold:DAILY_CLOSE_TOLERANCE*100,
+    text:`Дневная свеча Coinbase расходится с Bitstamp и Kraken больше чем на 0,5 % — взята медиана площадок: ${last3.join(", ")}${recent.length>3?` и ещё ${recent.length-3}`:""}`,
+    affects:["trend_regime","realized_volatility","volume_confirmation","drawdown"]};
+}
 function cmRepaired(){
   const by=data("coinmetrics");
   if(!by||typeof by!=="object")return{data:by,summary:null};
@@ -1635,6 +1793,10 @@ async function collect(){
   await Promise.all([
     // Market and network are the two reliable, vendor-independent legs of the model.
     loadDataset("market","coinbase",4*DAY,fetchMarket,validateMarket,{maxObservedAge:4*DAY}),
+    // Дневные закрытия Bitstamp и Kraken для сверки свечей Coinbase (выпуск 2.16.0). Закрытый день не
+    // меняется: загрузка — раз в сутки, когда в кэше нет вчерашнего дня; отказ решения не деградирует —
+    // без сверки ряд остаётся рядом Coinbase, как было до выпуска.
+    loadDataset("candle_refs","bitstamp",5*DAY,fetchCandleRefs,validateCandleRefs,{maxObservedAge:5*DAY,decisionRelevant:false,minFetchInterval:1*HOUR,cacheAware:true}),
     loadDataset("network","mempool",4*DAY,fetchNetwork,x=>x?.hashrate?.length>300,{maxObservedAge:4*DAY}),
     // Coin Metrics is enrichment only: any surviving series is accepted, total failure costs
     // MVRV/flows/activity/miners and nothing else.
@@ -1767,7 +1929,9 @@ function relabelMvrvFallback(metrics){
   return metrics;
 }
 function chooseWholeSeries(cmId,bcId,{fallbackSource="Blockchain.com",fallbackUrls=[SOURCE_URLS.blockchain]}={}){const c=cmSeries(cmId);if(c.length>=180)return{series:c,source:"Coin Metrics",keys:["coinmetrics"],urls:[SOURCE_URLS.coinmetrics]};const b=bcSeries(bcId);return b.length>=180?{series:b,source:fallbackSource,keys:["blockchain_onchain"],urls:fallbackUrls}:{series:[],source:"",keys:["coinmetrics","blockchain_onchain"],urls:[SOURCE_URLS.coinmetrics,...fallbackUrls]};}
-function marketSeries(k){return series(data("market")?.[k]||[]);}
+// Ценовой ряд — после сверки закрытых дней с другими площадками (reconcileDailyClosesV1); остальные ряды
+// рынка (объём, капитализация) — как отдал источник.
+function marketSeries(k){return series((k==="price"?marketRepaired().data:data("market"))?.[k]||[]);}
 function netSeries(k){return series(data("network")?.[k]||[]);}
 function fred(id){return series(data("fred_"+id)||[]);}
 function sourceMeta(key){return{observed_at:obs(key),stale:stale(key)};}
@@ -2447,9 +2611,11 @@ function annotateEtfLegOutagesV1(legs,previousLegs,now){
     return{...leg,since:finite(t)&&t<=now?iso(t):iso(now)};
   });
 }
-function buildDataWarningsV1({etfLegs=null,flowSupplyCheck=null,now=NOW}={}){
-  const out=[],mismatch=exchangeFlowSupplyWarning(flowSupplyCheck);
+function buildDataWarningsV1({closeRepairs=null,etfIssuerCheck=null,etfLegs=null,flowSupplyCheck=null,now=NOW}={}){
+  const out=[],mismatch=exchangeFlowSupplyWarning(flowSupplyCheck),closes=dailyCloseRepairWarning(closeRepairs,now),issuer=etfIssuerWarningV1(etfIssuerCheck);
   if(mismatch)out.push(mismatch);
+  if(closes)out.push(closes);
+  if(issuer)out.push(issuer);
   if(Array.isArray(etfLegs)&&etfLegs.length){
     const failed=etfLegs.filter(x=>x?.state!=="ok"),alive=etfLegs.length-failed.length,total=etfLegs.length;
     // Резерв — это вторая живая нога. Одна живая из трёх выглядела как state:"ok". Резерва нет с
@@ -2614,8 +2780,12 @@ function compute(){
   const valuationLevels=optional("valuation_levels",()=>buildValuationLevelsV1({mvrvSeries:mvrvV1,priceSeries:marketSeries("price")}));
   // Состав источника ETF по ногам уже лежит в sources.etf.legs; негодный — снимается оттуда же.
   if(Array.isArray(sourceStates.etf?.legs))sourceStates.etf.legs=annotateEtfLegOutagesV1(sourceStates.etf.legs,previous?.sources?.etf?.legs,NOW);
+  // Сверка канона с запасами эмитентов (выпуск 2.16.0): итог — у ноги эмитентов, расхождение — в предупреждениях.
+  // Ряд, который сам взят у эмитентов, с ними не сверяется.
+  const etfIssuerCheck=optional("etf_issuer_check",()=>datasets.etf?.issuer?.funds&&!String(datasets.etf?.source||"").startsWith("Эмитенты")?etfIssuerCheckV1({canon:series(data("etf")||[]),funds:datasets.etf.issuer.funds,price:marketSeries("price")}):null);
+  if(etfIssuerCheck&&Array.isArray(sourceStates.etf?.legs))sourceStates.etf.legs=sourceStates.etf.legs.map(l=>l?.name===ETF_ISSUER_LEG?{...l,check:etfIssuerCheck}:l);
   if(sourceStates.etf?.legs!==undefined&&optional("etf_legs",()=>sourceStates.etf.legs)===null)delete sourceStates.etf.legs;
-  const dataWarnings=optional("data_warnings",()=>buildDataWarningsV1({etfLegs:sourceStates.etf?.legs,flowSupplyCheck:datasets.coinmetrics?.flow_supply_check??exchangeFlowSupplyCheck(data("coinmetrics"))}));
+  const dataWarnings=optional("data_warnings",()=>buildDataWarningsV1({closeRepairs:marketRepaired().repaired,etfIssuerCheck,etfLegs:sourceStates.etf?.legs,flowSupplyCheck:datasets.coinmetrics?.flow_supply_check??exchangeFlowSupplyCheck(data("coinmetrics"))}));
   const variantInputs=optional("variant_inputs",()=>buildVariantInputsV1({price,hardOverride,hardV3:integrityLive.hard,regime:regimeV1,regimeMeta:regimeMetaV1,candidates,decision:decisionV1,metrics,blocks,detectors,
     series:{hashrate:netSeries("hashrate"),difficulty:netSeries("difficulty"),exchange_supply:cmSeries("SplyExNtv"),exchange_netflow:cmNetflowSeries(),price_daily:marketSeries("price"),mvrv:mvrvV1,mvrv_deep:series(data("mvrv_deep")||[])},
     observedAt:{mvrv:mvrvV1.length?iso(last(mvrvV1).t):null,coinmetrics:obs("coinmetrics"),etf:obs("etf"),network:obs("network"),market:obs("market"),mvrv_deep:obs("mvrv_deep")}}));
@@ -2741,3 +2911,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   atomicJson(OUT,publicSnapshot);
   console.log(JSON.stringify({out:OUT,state:STATE,version:VERSION,mock:MOCK,verdict:snapshot.verdict,metrics:snapshot.metrics.length,sources:Object.values(sourceStates).reduce((a,x)=>(a[x.state]=(a[x.state]||0)+1,a),{})},null,2));
 }
+// Выпуск 2.16.0: чистые функции новых слоёв данных (сверка дневных свечей, OI в монетах) — для тестов.
+export { reconcileDailyClosesV1, parseKrakenOhlc, validateCandleRefs, dailyCloseRepairWarning, withOiInCoinsV3, DAILY_CLOSE_TOLERANCE,
+  parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC };
