@@ -12,7 +12,7 @@ import { MODEL_POLICY_V1 } from "../docs/model-policy-v1.mjs";
 import { POLICY_V2_CANDIDATE } from "../docs/policy-v2-candidate.mjs";
 import { POLICY_SUITE_V1 } from "../docs/policy-suite-v1.mjs";
 import * as REAL from "../docs/policy-v3-candidate.mjs";
-import { componentScore, percentileRank, priorByDays, severity, stabilizeCore } from "./fetch-snapshot.mjs";
+import { classifyIntegrity, componentScore, percentileRank, priorByDays, severity, stabilizeCore } from "./fetch-snapshot.mjs";
 
 const DAY = 86_400_000, HOUR = 3_600_000, MIN = 60_000;
 const T0 = Date.parse("2026-11-02T00:00:00.000Z"); // понедельник
@@ -92,7 +92,7 @@ function mk(now, o = {}) {
   const v1 = { state, candidate: cand, critical_ok: o.critical ?? cand !== "insufficient", recovery_state: o.recovery ?? "calm", macro_shock_state: o.shock ?? "calm", distribution_state: o.distribution ?? "calm", mvrv_percentile: o.mvrv === undefined ? 50 : o.mvrv, valuation_score: families.cycle.valuation };
   v1.target_pct = o.target !== undefined ? o.target : allocationDecisionV1({ strategic: state, recoveryState: v1.recovery_state, macroShockState: v1.macro_shock_state, mvrvPercentile: v1.mvrv_percentile }).target_pct;
   const yesterday = iso(Math.floor(now / DAY) * DAY - DAY);
-  return { price: o.price ?? 80_000, hard_override: o.hard ?? false, v1, families, series: o.series === undefined ? seriesFor(now, o.s) : o.series, observed_at: { mvrv: yesterday, coinmetrics: yesterday, etf: yesterday, network: iso(Math.floor(now / DAY) * DAY), market: iso(Math.floor(now / DAY) * DAY) } };
+  return { price: o.price ?? 80_000, hard_override: o.hard ?? false, ...(o.hardV3 === undefined ? {} : { hard_override_v3: o.hardV3 }), v1, families, series: o.series === undefined ? seriesFor(now, o.s) : o.series, observed_at: { mvrv: yesterday, coinmetrics: yesterday, etf: yesterday, network: iso(Math.floor(now / DAY) * DAY), market: iso(Math.floor(now / DAY) * DAY) } };
 }
 // Прогон последовательности снимков: состояние каждый раз проходит через JSON, как в опубликованном снимке.
 function drive(m, steps, state = null) {
@@ -116,7 +116,11 @@ const targets = (variants, keys = LINE_KEYS) => keys.map(k => variants[k].target
   assert.equal(C.status, "shadow_candidate", "кандидат — тень, а не живое решение");
   assert.equal(C.created, "2026-10-10");
   assert.equal(C.base_suite, POLICY_SUITE_V1.id);
-  assert.deepEqual(REAL.policyV3CandidateMetadata(), { id: C.id, version: 1, revision: 2, revised: "2026-11-09", status: "shadow_candidate", created: "2026-10-10", base_suite: POLICY_SUITE_V1.id });
+  assert.deepEqual(REAL.policyV3CandidateMetadata(), { id: C.id, version: 1, revision: 3, revised: "2026-12-05", status: "shadow_candidate", created: "2026-10-10", base_suite: POLICY_SUITE_V1.id });
+  // Ревизия 3 (05.12.2026): выход пола капитуляции, подтверждение аварии по разбросу, OI в монетах.
+  assert.equal(C.capitulation_floor_exit_fixes, 3);
+  assert.deepEqual(C.integrity_confirmation, { dispersion_confirm_snapshots: 2, min_span_minutes: 10, depeg_immediate: true });
+  assert.deepEqual(C.scoring.oi, { unit: "BTC", change_days: 7, min_venues: 2, price_down_pct: -5, price_up_pct: 3, oi_build_pct: 3, oi_fast_pct: 15, oi_purge_pct: -8, oi_stable_abs_pct: 8 });
   const frozen = x => !x || typeof x !== "object" || (Object.isFrozen(x) && Object.values(x).every(frozen));
   assert.ok(frozen(C), "контракт заморожен на всю глубину");
   assert.deepEqual(Object.keys(C.lines), LINE_KEYS);
@@ -140,8 +144,9 @@ const targets = (variants, keys = LINE_KEYS) => keys.map(k => variants[k].target
   assert.doesNotMatch(JSON.stringify(a), /sharpe/i, "разрыв Sharpe в критерии не входит: на 90 днях его шум 0,19");
   assert.ok(JSON.stringify(a).length < 1200, "критерии публикуются в каждом снимке — блок обязан оставаться коротким");
   assert.deepEqual(Object.keys(C.decision_record.acceptance_definitions), ["shadow_days", "divergence_episodes", "timing_pp", "max_drawdown_worse_pp", "net_return_gap_pp"]);
-  assert.deepEqual(C.decision_record.changes.map(x => x.id), ["daily_fix", "network_30d_means", "exchange_flow_from_reserve", "valuation_two_windows", "trend_closed_day", "floor_graduated", "dead_rules_removed"]);
-  for (const change of C.decision_record.changes) for (const field of ["v1", "v3", "why", "numbers"]) assert.ok(change[field].length > 10, `изменение ${change.id}: поле ${field}`);
+  assert.deepEqual(C.decision_record.changes.map(x => x.id), ["daily_fix", "network_30d_means", "exchange_flow_from_reserve", "valuation_two_windows", "trend_closed_day", "floor_graduated", "dead_rules_removed", "integrity_dispersion_confirmed", "capitulation_floor_exit", "oi_in_coins"]);
+  for (const change of C.decision_record.changes) for (const field of ["v1", "v3", "why", "numbers"]) assert.ok(change[field].length > 10 && !change[field].includes("<<"), `изменение ${change.id}: поле ${field}`);
+  for (const change of C.decision_record.changes.slice(-3)) assert.ok(/^05\.12\.2026, решение владельца/.test(change.revision_3) && /[0-9]/.test(change.numbers), `ревизия 3: ${change.id} записана с датой, решением и числами`);
   assert.deepEqual(C.decision_record.rejected.map(x => x.id), ["cftc_not_voting", "floor_carry_after_anchor", "strictly_positive_leg", "downgrade_anchor_on_macro", "sharpe_gap_criterion"]);
   for (const item of C.decision_record.rejected) assert.ok(/\d/.test(item.numbers) && item.outcome.length > 10, `отклонённое ${item.id} записано с числами`);
   assert.ok(C.decision_record.expectation.length > 50, "ожидание от кандидата записано словами, до форварда");
@@ -920,7 +925,8 @@ checks.coldStartFromV1 = m => {
 checks.publishedShape = m => {
   const { outs, state } = drive(m, [[at(0, 6), { cand: "defensive" }], [at(1, 6), RECOVERY], [at(1, 6, 15), {}]]);
   const v3 = outs[1].policy_v3_shadow, yesterday = iso(at(0)).slice(0, 10);
-  assert.deepEqual(Object.keys(v3), ["target_pct", "base_target_pct", "state", "candidate", "fix_at", "next_fix_at", "floor", "binding_overlays", "pending", "inputs", "reason_codes"]);
+  assert.deepEqual(Object.keys(v3), ["target_pct", "base_target_pct", "state", "candidate", "fix_at", "next_fix_at", "floor", "capitulation", "binding_overlays", "pending", "inputs", "reason_codes"]);
+  assert.deepEqual(v3.capitulation, { active: false, clear_fixes: 0, need: 3 });
   assert.deepEqual(Object.keys(v3.inputs), ["blocks", "bands", "families", "mvrv_percentile", "mvrv_percentile_deep", "deep_window_used", "deep_points", "recovery", "macro_shock_state", "critical_ok", "observed", "observed_at", "notes"]);
   assert.deepEqual(v3.inputs.blocks, { macro: -50, demand: -25, cycle: 20 });
   assert.deepEqual(v3.inputs.bands, { macro: "adverse", demand: "adverse", cycle: "supportive" });
@@ -973,6 +979,127 @@ checks.publishedShape = m => {
   assert.deepEqual([direct.candidate, direct.record], ["transition", v3.inputs]);
   assert.equal(m.evaluateV3Inputs({ now: "не время", inputs: mk(at(1, 6)) }), null);
   assert.equal(m.evaluateV3Inputs({ now: at(1, 6), inputs: null }), null);
+};
+
+// =====================================================================================
+// 5.10–5.13. Ревизия 3 (05.12.2026): авария по разбросу площадок, выход пола капитуляции, OI в монетах
+// =====================================================================================
+
+// 5.10. Порт замка market_integrity_v1: состояние то же, что у classifyIntegrity, на случайной сетке и на
+// границах; причины — депег и разброс — разложены верно.
+checks.integrityPort = m => {
+  const rand = rng(20261205), V = [null, 0, 0.19, 0.5, 0.99, 1, 1.5, 4.99, 5, 9.99, 10, 12], S = [null, 12, 49.9, 50, 87, 99.9, 100, 150, 264, 299.9, 300, 497];
+  for (let i = 0; i < 6000; i++) {
+    const n = Math.floor(rand() * 3), devs = Array.from({ length: n }, () => pick(rand, V)).filter(x => x !== null);
+    const args = { peg: rand() < 0.2 ? null : pick(rand, V), disp: pick(rand, S), majorDevs: devs, usdSpread: pick(rand, S), usdtSpread: pick(rand, S) };
+    const port = m.integrityPartsV3(args);
+    assert.equal(port.state, classifyIntegrity(args), JSON.stringify(args));
+    assert.equal(port.depeg || port.dispersion, port.state === "fired");
+  }
+  // 04.12.2026 23:09 UTC: USD 497 б.п., USDT 264 б.п., USDT 0,19 % — разброс без депега.
+  assert.deepEqual(m.integrityPartsV3({ peg: 0.19, disp: 497, majorDevs: [0.19, 0.02], usdSpread: 497, usdtSpread: 264 }), { state: "fired", depeg: false, dispersion: true });
+  assert.deepEqual(m.integrityPartsV3({ peg: 0.19, disp: 87, majorDevs: [0.19, 0.02], usdSpread: 87, usdtSpread: 9 }), { state: "watch", depeg: false, dispersion: false });
+  assert.deepEqual(m.integrityPartsV3({ peg: 10, disp: 12, majorDevs: [10, 0.1], usdSpread: 12, usdtSpread: 12 }), { state: "fired", depeg: true, dispersion: false });
+  assert.deepEqual(m.integrityPartsV3({ peg: 5, disp: 60, majorDevs: [5, 0.1], usdSpread: 60, usdtSpread: 20 }), { state: "fired", depeg: true, dispersion: false });
+  assert.deepEqual(m.integrityPartsV3({ peg: 5, disp: 20, majorDevs: [5, 0.1], usdSpread: 20, usdtSpread: 20 }), { state: "watch", depeg: false, dispersion: false });
+  assert.deepEqual(m.integrityPartsV3({ peg: 6, disp: 320, majorDevs: [6, 0.1], usdSpread: 320, usdtSpread: 20 }), { state: "fired", depeg: true, dispersion: true });
+  assert.deepEqual(m.integrityPartsV3(), { state: "calm", depeg: false, dispersion: false });
+};
+
+// 5.11. Подтверждение аварии по разбросу: второй снимок подряд, не раньше 10 минут; депег — сразу.
+checks.integrityConfirm = m => {
+  const T = Date.parse("2026-12-04T23:09:39.047Z"), MIN = 60_000;
+  const step = (prev, parts, now) => { const out = pure(() => m.integrityConfirmStepV3(prev, parts, now)); assert.equal(impure, null); return out; };
+  const disp = { state: "fired", depeg: false, dispersion: true }, calm = { state: "calm", depeg: false, dispersion: false }, watch = { state: "watch", depeg: false, dispersion: false }, depeg = { state: "fired", depeg: true, dispersion: false };
+  const first = step(null, disp, T);
+  assert.deepEqual(first, { state: "pending", hard: false, by: null, streak: { since: iso(T), snapshots: 1 } }, "первый снимок с разбросом — ждёт подтверждения");
+  const second = step(clone(first.streak), disp, T + 15 * MIN);
+  assert.deepEqual(second, { state: "fired", hard: true, by: "dispersion", streak: { since: iso(T), snapshots: 2 } }, "второй снимок подряд — авария");
+  const rerun = step(first.streak, disp, T + MIN);
+  assert.deepEqual([rerun.state, rerun.hard, rerun.streak], ["pending", false, { since: iso(T), snapshots: 2 }], "повторный прогон через минуту не подтверждает");
+  assert.deepEqual(step(rerun.streak, disp, T + 15 * MIN).by, "dispersion", "следующий такт подтверждает");
+  assert.deepEqual([step(first.streak, disp, T + 10 * MIN).hard, step(first.streak, disp, T + 10 * MIN - 1000).hard], [true, false], "граница — ровно 10 минут");
+  const gone = step(first.streak, calm, T + 15 * MIN);
+  assert.deepEqual(gone, { state: "calm", hard: false, by: null, streak: null }, "23:24: разброс ушёл — счёт обнулён, аварии не было");
+  assert.deepEqual(step(gone.streak, disp, T + 30 * MIN).state, "pending", "новый разброс начинает счёт заново");
+  assert.deepEqual(step(first.streak, watch, T + 15 * MIN), { state: "watch", hard: false, by: null, streak: null });
+  assert.deepEqual(step(null, depeg, T), { state: "fired", hard: true, by: "depeg", streak: null }, "депег — сразу");
+  assert.deepEqual(step(null, { state: "fired", depeg: true, dispersion: true }, T), { state: "fired", hard: true, by: "depeg", streak: { since: iso(T), snapshots: 1 } });
+  assert.deepEqual(step(second.streak, calm, T + 30 * MIN).hard, false, "выход — первый снимок без условия");
+  for (const junk of [undefined, null, "x", 5, [], {}, { since: "мусор", snapshots: 1 }, { since: iso(T + 60 * MIN), snapshots: 1 }, { since: iso(T - 20 * MIN), snapshots: 0 }, { since: iso(T - 20 * MIN), snapshots: 1.5 }, { since: T - 20 * MIN, snapshots: 1 }])
+    assert.deepEqual(step(junk, disp, T), first, `счёт чужой формы или из будущего — его нет: ${JSON.stringify(junk)}`);
+  // Без годного времени подтверждать нечем — правило v1.
+  assert.deepEqual(step(first.streak, disp, "не время"), { state: "fired", hard: true, by: "dispersion", streak: null });
+  assert.deepEqual(step(null, watch, NaN), { state: "watch", hard: false, by: null, streak: null });
+};
+
+// 5.12. Авария линии policy_v3_shadow — по признаку ревизии 3; линии атрибуции v1_* — по правилу v1.
+checks.emergencyV3Confirmed = m => {
+  const pendingHard = { cand: "emergency", state: "emergency", hard: true, target: 0, hardV3: false };
+  const { outs } = drive(m, [[at(0, 6), {}], [at(0, 14), pendingHard], [at(0, 14, 15), { ...pendingHard, hardV3: true }], [at(0, 14, 30), {}], [at(1, 6), pendingHard], [at(1, 6, 15), {}]]);
+  assert.deepEqual(outs.map(v => targets(v)), [[45, 45, 45, 45], [45, 0, 0, 0], [0, 0, 0, 0], [45, 45, 45, 45], [45, 0, 0, 0], [45, 45, 45, 45]]);
+  const held = outs[1].policy_v3_shadow;
+  assert.deepEqual([held.state, held.candidate, held.binding_overlays, held.reason_codes], ["transition", "transition", [], ["between_fixes", "base:transition", "integrity_unconfirmed"]], "неподтверждённый разброс: цель и режим прежние, причина названа");
+  assert.deepEqual([outs[2].policy_v3_shadow.state, outs[2].policy_v3_shadow.binding_overlays], ["emergency", ["emergency_override"]]);
+  // Фикс при неподтверждённом разбросе состоится у кандидата и отложится у линии v1 на тех же часах.
+  assert.deepEqual([isFix(outs[4], "policy_v3_shadow"), outs[4].policy_v3_shadow.reason_codes.includes("integrity_unconfirmed"), outs[4].v1_daily_close.reason_codes.includes("fix_deferred"), isFix(outs[5], "v1_daily_close")], [true, true, true, true]);
+  assert.equal(outs[4].policy_v3_shadow.fix_at, iso(at(1, 6)));
+  // То, что читает правило на этом снимке, — тоже по признаку ревизии 3.
+  assert.equal(m.evaluateV3Inputs({ now: at(2, 9), inputs: mk(at(2, 9), pendingHard) }).candidate, "transition");
+  assert.equal(m.evaluateV3Inputs({ now: at(2, 9), inputs: mk(at(2, 9), { ...pendingHard, hardV3: true }) }).candidate, "emergency");
+  // Признак ревизии 3 — только булево; иначе — правило v1 (старые входы, архивные прогоны).
+  for (const junk of ["нет", 0, null, {}]) assert.deepEqual(targets(call(m, { now: at(2, 9), inputs: { ...mk(at(2, 9), pendingHard), hard_override_v3: junk }, state: null }).variants), [0, 0, 0, 0]);
+};
+
+// 5.13. Пол капитуляции: включается фиксом с «дёшево», снимается на третьем фиксе подряд без него.
+const CHEAP = { cand: "defensive", mvrv: 8, s: { deep: 5, price: "below" } }, DEAR = { cand: "defensive", mvrv: 30, s: { deep: 30, price: "below" } };
+checks.capitulationExit = m => {
+  const steps = [[at(0, 6), { cand: "defensive" }], [at(1, 6), CHEAP], [at(2, 6), DEAR], [at(2, 18), DEAR], [at(3, 6), DEAR], [at(4, 6), DEAR],
+    [at(5, 6), CHEAP], [at(6, 6), DEAR], [at(7, 6), CHEAP], [at(8, 6), DEAR], [at(9, 6), DEAR], [at(11, 6), DEAR], [at(12, 6), DEAR], [at(13, 6), DEAR]];
+  const { outs } = drive(m, steps), v3 = outs.map(v => v.policy_v3_shadow);
+  assert.deepEqual(v3.map(v => v.target_pct), [5, 40, 40, 40, 40, 5, 40, 40, 40, 40, 40, 40, 40, 5], "снятие — на третьем фиксе подряд без «дёшево»; «дёшево» и пропущенные сутки обнуляют счёт");
+  assert.deepEqual(v3.map(v => v.capitulation.clear_fixes), [0, 0, 1, 1, 2, 0, 0, 1, 0, 1, 2, 1, 2, 0]);
+  assert.deepEqual(v3.map(v => v.capitulation.active), [false, true, true, true, true, false, true, true, true, true, true, true, true, false]);
+  assert.deepEqual([v3[2].binding_overlays, v3[2].inputs.families.valuation.v3, v3[4].reason_codes], [["capitulation_floor"], 0, ["fix", "base:defensive", "capitulation_floor", "capitulation_floor_hold:2/3"]]);
+  assert.deepEqual([v3[3].reason_codes, v3[1].reason_codes.some(c => c.startsWith("capitulation_floor_hold"))], [["between_fixes", "base:defensive", "capitulation_floor", "capitulation_floor_hold:1/3"], false]);
+  assert.ok(v3[11].reason_codes.includes("missed_fix_reset") && v3[11].reason_codes.includes("capitulation_floor_hold:1/3"), "пропущенные сутки начинают счёт заново");
+  assert.deepEqual([v3[5].binding_overlays, v3[5].capitulation, v3[13].capitulation], [[], { active: false, clear_fixes: 0, need: 3 }, { active: false, clear_fixes: 0, need: 3 }]);
+  // Пол стоит, но не держит цель (база выше 40 %): счёт идёт так же.
+  const high = drive(m, [[at(0, 6), {}], [at(1, 6), { cand: "transition", mvrv: 8, s: { deep: 5 } }], [at(2, 6), { cand: "transition", mvrv: 30, s: { deep: 30 } }]]).outs.map(v => v.policy_v3_shadow);
+  assert.deepEqual(high.map(v => [v.target_pct, v.binding_overlays, v.capitulation.active, v.capitulation.clear_fixes]), [[45, [], false, 0], [45, [], true, 0], [45, [], true, 1]]);
+  // Состояние прежней ревизии (без cf/cx): пол переносится по «дёшево» её последнего фикса.
+  const after = drive(m, steps.slice(0, 2)).state;
+  const legacy = clone(after); delete legacy.v3.cf; delete legacy.v3.cx;
+  const migrated = drive(m, [[at(2, 6), DEAR]], legacy);
+  assert.deepEqual([migrated.outs[0].policy_v3_shadow.target_pct, migrated.outs[0].policy_v3_shadow.capitulation, migrated.state.v3.cf, migrated.state.v3.cx], [40, { active: true, clear_fixes: 1, need: 3 }, 1, 1]);
+  const between = drive(m, [[at(1, 9), CHEAP]], legacy).state.v3;
+  assert.deepEqual([between.cf, between.cx], [1, 0], "перенос записывается уже между фиксами");
+  const notCheap = clone(legacy); notCheap.v3.in.families.valuation.v3 = 0; notCheap.v3.tg = 5; notCheap.v3.ov = [];
+  assert.equal(drive(m, [[at(2, 6), DEAR]], notCheap).outs[0].policy_v3_shadow.target_pct, 5);
+  const coldLegacy = clone(legacy); coldLegacy.v3.in = null; coldLegacy.v3.ov = ["capitulation_floor"];
+  assert.equal(drive(m, [[at(1, 9), DEAR]], coldLegacy).state.v3.cf, 1, "до первого фикса — по оверлеям");
+  // Поля есть, но негодны — холодный старт линии.
+  for (const bad of [{ cf: 2, cx: 0 }, { cf: 1, cx: 3 }, { cf: 0, cx: 1 }, { cf: 1, cx: -1 }, { cf: 1, cx: 1.5 }, { cf: "1", cx: 0 }, { cf: 1 }]) {
+    const broken = clone(after); delete broken.v3.cf; delete broken.v3.cx; Object.assign(broken.v3, bad);
+    assert.ok(drive(m, [[at(2, 9), DEAR]], broken).outs[0].policy_v3_shadow.reason_codes.includes("cold_start"), `негодное состояние пола ${JSON.stringify(bad)}`);
+  }
+  assert.deepEqual([m.capitulationFloorStepV3(null, true), m.capitulationFloorStepV3({ cf: 1, cx: 2 }, false), m.capitulationFloorStepV3({ cf: 1, cx: 2 }, false, { consecutive: false }), m.capitulationFloorStepV3({ cf: 0, cx: 0 }, false)], [{ cf: 1, cx: 0 }, { cf: 0, cx: 0 }, { cf: 1, cx: 1 }, { cf: 0, cx: 0 }]);
+};
+
+// 5.14. Семья «цена × OI» в монетах: пороги — замка scoring_and_regimes_v1 (его строка исполняется как есть).
+{
+  const from = collectorSource.indexOf("let oiScore=null,oiText=");
+  assert.ok(from > lockFrom && from < lockTo, "правило семьи «цена × OI» лежит в запертой секции");
+  const line = collectorSource.slice(from, collectorSource.indexOf("\n", from));
+  globalThis.__lockedOi = new Function("finite", "oi7", "p7", `"use strict";${line}\nreturn{score:oiScore,text:oiText};`).bind(null, finite);
+}
+checks.oiCoinsPort = m => {
+  const P7 = [null, -30, -5.0001, -5, -4.99, 0, 2.99, 3, 3.0001, 20], OI7 = [null, -30, -8.0001, -8, -7.99, 0, 2.99, 3, 3.0001, 7.99, 8, 14.99, 15, 15.0001, 40];
+  for (const p7 of P7) for (const oi7 of OI7) assert.deepEqual(m.scoreOiQualityV3({ priceChange7dPct: p7, oiChange7dPct: oi7 }), globalThis.__lockedOi(oi7, p7), `OI ${oi7} при цене ${p7}`);
+  // 02–05.12.2026: цена −25 %, OI в монетах +23 % — «цена ↓, OI ↑», а не «OI стабилен» в долларах (−7 %).
+  assert.deepEqual(m.scoreOiQualityV3({ priceChange7dPct: -25, oiChange7dPct: 23 }), { score: -2, text: "цена ↓, OI ↑" });
+  assert.deepEqual(m.scoreOiQualityV3({ priceChange7dPct: -25, oiChange7dPct: -7 }), { score: 0, text: "OI стабилен" });
+  assert.deepEqual(m.scoreOiQualityV3({ priceChange7dPct: "-25", oiChange7dPct: 23 }), { score: null, text: "история накапливается" }, "строка — не число");
 };
 
 for (const [name, check] of Object.entries(checks)) { try { check(REAL); } catch (error) { error.message = `${name}: ${error.message}`; throw error; } }
@@ -1073,7 +1200,8 @@ const SOURCE = readFileSync(new URL("../docs/policy-v3-candidate.mjs", import.me
     ["другой «лучший» кандидат продолжает счёт", "const count = p === candidate ? n + 1 : 1;", "const count = n + 1;", 1, ["upgradeNeedsTwoFixes"]],
     ["пропущенные сутки не обнуляют счёт", "const consecutive = clock.day === st.d + 1,", "const consecutive = true,", 2, ["gapResetsStreaks", "insufficientHolds"]],
     ["фикс при недостатке данных", "if (!REGIMES.includes(calc.candidate)) {", "if (false) {", 1, ["insufficientHolds"]],
-    ["аварийный режим не обнуляет цель", "target_pct: inp.hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,", "target_pct: blind ? null : st.tg,", 2, ["emergencyImmediate"]],
+    ["аварийный режим не обнуляет цель (линия v1)", "target_pct: inp.hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,", "target_pct: blind ? null : st.tg,", 1, ["emergencyImmediate"]],
+    ["аварийный режим не обнуляет цель (кандидат)", "target_pct: hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,", "target_pct: blind ? null : st.tg,", 1, ["emergencyImmediate", "emergencyV3Confirmed"]],
     ["фикс во время аварии", "if (clock.due && inp.hard) tact = \"fix_deferred\";\n    else if (clock.due && !REGIMES.includes(inp.v1.candidate)) {", "if (clock.due && !REGIMES.includes(inp.v1.candidate)) {", 1, ["emergencyImmediate"]],
     ["кандидат перестал считать голос CFTC", "non_voting_families: [],", "non_voting_families: [\"institutional\"],", 1, ["cftcVotesInCandidateOnly"]],
     ["линия v1_no_cftc считает голос CFTC", "excluded_families: [\"institutional\"] },", "excluded_families: [] },", 1, ["cftcVotesInCandidateOnly"]],
@@ -1109,6 +1237,29 @@ const SOURCE = readFileSync(new URL("../docs/policy-v3-candidate.mjs", import.me
     ["обычные четыре дня отставания стресса помечаются", "> STRESS_MAX_LAG_DAYS * DAY) notes.push", ">= STRESS_MAX_LAG_DAYS * DAY) notes.push", 1, ["publishedShape"]],
     ["дата макровхода из будущего публикуется", "if (t !== null && t <= now) observed[key] = dateOf(t);", "if (t !== null) observed[key] = dateOf(t);", 1, ["publishedShape"]],
     ["даты макровходов не публикуются", "for (const key of MACRO_OBSERVED) {", "for (const key of []) {", 1, ["publishedShape"]],
+    ["кандидат читает аварию v1", "hardV3: typeof inputs.hard_override_v3 === \"boolean\" ? inputs.hard_override_v3 : hard,", "hardV3: hard,", 1, ["emergencyV3Confirmed"]],
+    ["линия кандидата исполняет аварию v1", "reasons = [], hard = inp.hardV3;", "reasons = [], hard = inp.hard;", 1, ["emergencyV3Confirmed"]],
+    ["кандидат фикса — по аварии v1", "hardOverride: inp.hardV3,", "hardOverride: inp.hard,", 1, ["emergencyV3Confirmed"]],
+    ["подтверждение третьим снимком", "dispersion_confirm_snapshots: 2,", "dispersion_confirm_snapshots: 3,", 1, ["integrityConfirm"]],
+    ["разброс площадок без подтверждения", "const confirmed = !!streak && streak.snapshots >= C.dispersion_confirm_snapshots && t - Date.parse(streak.since) >= C.min_span_minutes * MINUTE;", "const confirmed = !!streak;", 1, ["integrityConfirm"]],
+    ["подтверждение повторным прогоном", "&& t - Date.parse(streak.since) >= C.min_span_minutes * MINUTE", "", 1, ["integrityConfirm"]],
+    ["депег ждёт подтверждения", "const depeg = p.depeg === true && C.depeg_immediate === true;", "const depeg = false;", 1, ["integrityConfirm"]],
+    ["счёт разброса переживает спокойный снимок", "const streak = p.dispersion === true ?", "const streak = p.dispersion === true || carried ?", 1, ["integrityConfirm"]],
+    ["счёт из будущего принимается", "Number.isFinite(since) && since <= t &&", "Number.isFinite(since) &&", 1, ["integrityConfirm"]],
+    ["без часов — без аварии", "hard: p.depeg === true || p.dispersion === true, by:", "hard: false, by:", 1, ["integrityConfirm"]],
+    ["порт: порог разброса 500 б.п.", "extremeDisp = [usdSpread, usdtSpread].filter(finite).some(x => Number(x) >= 300);", "extremeDisp = [usdSpread, usdtSpread].filter(finite).some(x => Number(x) >= 500);", 1, ["integrityPort"]],
+    ["порт: депег без подтверждения рынком", "const depeg = catastrophicPeg || ((extremePeg || doublePeg) && marketConfirm),", "const depeg = catastrophicPeg || extremePeg || doublePeg,", 1, ["integrityPort"]],
+    ["порт: двойной разброс по одной группе", "Number(usdSpread) >= 100 && Number(usdtSpread) >= 100", "(Number(usdSpread) >= 100 || Number(usdtSpread) >= 100)", 1, ["integrityPort"]],
+    ["пол капитуляции снимается сразу", "capitulation_floor_exit_fixes: 3,", "capitulation_floor_exit_fixes: 1,", 1, ["capitulationExit"]],
+    ["«дёшево» не обнуляет счёт выхода", "if (cheap === true) return { cf: 1, cx: 0 };", "if (cheap === true) return { cf: 1, cx: Number.isInteger(prev?.cx) ? prev.cx : 0 };", 1, ["capitulationExit"]],
+    ["пропущенные сутки не обнуляют счёт выхода", "(consecutive && Number.isInteger(prev.cx) && prev.cx >= 0 ? prev.cx : 0)", "(Number.isInteger(prev.cx) && prev.cx >= 0 ? prev.cx : 0)", 1, ["capitulationExit"]],
+    ["пол капитуляции без выхода по фиксам", "cheap: cap.cf === 1 });", "cheap: calc.valuation.cheap });", 1, ["capitulationExit"]],
+    ["состояние прежней ревизии снимает пол", "(prev.in.families?.valuation?.v3 === 1 ? 1 : 0)", "0", 1, ["capitulationExit"]],
+    ["счёт выхода не публикуется", "const capHold = st.cf === 1 && st.cx > 0 ?", "const capHold = false ?", 1, ["capitulationExit"]],
+    ["негодный счёт выхода принимается", "prev.cx < CAP_EXIT && (prev.cf === 1 || prev.cx === 0)", "true", 1, ["capitulationExit"]],
+    ["OI: порог очистки −10 %", "oi_purge_pct: -8,", "oi_purge_pct: -10,", 1, ["oiCoinsPort"]],
+    ["OI: порог наращивания 5 %", "oi_build_pct: 3,", "oi_build_pct: 5,", 1, ["oiCoinsPort"]],
+    ["OI: стабильность без модуля", "if (Math.abs(oi7) < P.oi_stable_abs_pct)", "if (oi7 < P.oi_stable_abs_pct)", 1, ["oiCoinsPort"]],
     ["отставшая дневная свеча не помечается", "notes.push(\"closed_day_older_than_yesterday\");", ";", 1, ["publishedShape"]],
   ];
   const used = new Set();

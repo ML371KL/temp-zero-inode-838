@@ -8,7 +8,7 @@
 // в `npm run check` не входит (архив — замороженное исследование, а не конфигурация). In-sample.
 import { readFileSync, writeFileSync } from "node:fs";
 import { POLICY_V1 } from "../docs/policy-v1.mjs";
-import { POLICY_V3_CANDIDATE, allocationDecisionV3, componentScoreV1Port, dailyHysteresisStepV3, evaluateShadowVariantsV1, lowGoodV1Port, macroShockStateV1Port, mvrvDeepPercentileV3, recoveryStateV1Port, scoreExchangeSupplyV3, scoreNetworkV3, scoreTrendV3, scoreValuationV3, strategicCandidateV1Port } from "../docs/policy-v3-candidate.mjs";
+import { POLICY_V3_CANDIDATE, allocationDecisionV3, capitulationFloorStepV3, componentScoreV1Port, dailyHysteresisStepV3, evaluateShadowVariantsV1, lowGoodV1Port, macroShockStateV1Port, mvrvDeepPercentileV3, recoveryStateV1Port, scoreExchangeSupplyV3, scoreNetworkV3, scoreTrendV3, scoreValuationV3, strategicCandidateV1Port } from "../docs/policy-v3-candidate.mjs";
 
 const DAY = 86_400_000, HOUR = 3_600_000;
 const load = rel => JSON.parse(readFileSync(new URL(`../backtest/${rel}`, import.meta.url), "utf8"));
@@ -70,7 +70,7 @@ function familiesV1(r) {
 // Вариант правила. mode: "audit" — подстановки как в расчёте аудита; "engine" — счёт модуля без подстановок.
 function build(o, mode = "audit") {
   const exclude = o.noCftc ? POLICY_V3_CANDIDATE.lines.v1_no_cftc.excluded_families : POLICY_V3_CANDIDATE.scoring.non_voting_families, out = { target: [], state: [], candidate: [], detectors: [] };
-  let st = null, closes = 0;
+  let st = null, closes = 0, cap = { cf: 0, cx: 0 };
   rows.forEach((r, i) => {
     const families = familiesV1(r), x = X[i];
     if (o.network) families.cycle.network = mode === "engine" ? x.network.score : x.auditNetwork ?? families.cycle.network;
@@ -84,19 +84,24 @@ function build(o, mode = "audit") {
     st = st ? dailyHysteresisStepV3(st, candidate) : { s: candidate, p: null, n: 0 };
     const live = recovery.state === "good" && shock !== "fired";
     closes = live ? Math.min(3, closes + 1) : 0;
-    let target = allocationDecisionV3({ strategic: st.s, floorCloses: o.floor === "graduated" ? closes : live ? 3 : 0, cheap: valuation.cheap }).target_pct;
-    const cap = POLICY_V1.allocation_overlays;
-    if (!o.noDead && finite(r.families.mvrvPct) && r.families.mvrvPct >= cap.euphoria_min_mvrv_percentile && target > cap.euphoria_cap_pct) target = cap.euphoria_cap_pct;
-    out.target.push(target); out.state.push(st.s); out.candidate.push(candidate); out.detectors.push({ shock, recovery: recovery.state, distribution, live, closes });
+    // Ревизия 3: пол капитуляции снимается на третьем фиксе подряд без «дёшево» (capExit); без флага — как было.
+    cap = o.capExit ? capitulationFloorStepV3(cap, valuation.cheap) : { cf: valuation.cheap ? 1 : 0, cx: 0 };
+    let target = allocationDecisionV3({ strategic: st.s, floorCloses: o.floor === "graduated" ? closes : live ? 3 : 0, cheap: cap.cf === 1 }).target_pct;
+    const euphoria = POLICY_V1.allocation_overlays;
+    if (!o.noDead && finite(r.families.mvrvPct) && r.families.mvrvPct >= euphoria.euphoria_min_mvrv_percentile && target > euphoria.euphoria_cap_pct) target = euphoria.euphoria_cap_pct;
+    out.target.push(target); out.state.push(st.s); out.candidate.push(candidate); out.detectors.push({ shock, recovery: recovery.state, distribution, live, closes, cheap: valuation.cheap, cf: cap.cf });
   });
   return out;
 }
 
-const WINDOWS = ["2013-01-01", "2018-06-01", "2024-03-01"], FULL = { network: true, exchange: true, twoWindows: true, noDead: true, trend: true, floor: "graduated" };
+const WINDOWS = ["2013-01-01", "2018-06-01", "2024-03-01"], FULL = { network: true, exchange: true, twoWindows: true, noDead: true, trend: true, floor: "graduated", capExit: true };
+// Ревизия 3 движка (05.12.2026): FULL — кандидат как исполняет движок сейчас, с выходом пола капитуляции по
+// трём фиксам. Строки контракта (evidence.rows) объявлены до ревизии 3 — их сверяет FULL_R2.
+const FULL_R2 = { ...FULL, capExit: false };
 const VARIANTS = [
   ["v1 как есть", {}], ["без CFTC", { noCftc: true }], ["сеть по 30-дневным средним", { network: true }], ["биржи по остатку", { exchange: true }],
-  ["оценка: согласие двух окон", { twoWindows: true }], ["пол 40/60/80 по закрытиям", { floor: "graduated" }], ["кандидат v3 целиком", FULL],
-  ["v3 без голоса CFTC", { ...FULL, noCftc: true }],
+  ["оценка: согласие двух окон", { twoWindows: true }], ["пол 40/60/80 по закрытиям", { floor: "graduated" }], ["кандидат v3 целиком", FULL_R2],
+  ["v3 без голоса CFTC", { ...FULL_R2, noCftc: true }],
 ];
 const cell = v => `${v[0].toFixed(1).padStart(5)} /${v[1].toFixed(2).padStart(5)} /${v[2].toFixed(1).padStart(6)}`;
 const result = { rows: rows.length, from: rows[0].date, to: rows.at(-1).date, audit_scheme: [], engine_scheme: [], legs: {}, engine: {} };
@@ -137,7 +142,7 @@ for (const [key, v] of Object.entries(result.legs)) console.log(`   ${key.padEnd
 
 // ---------- 3. Кандидат «как в движке» ----------
 console.log("\n3. Кандидат целиком «как в движке» (свой счёт всех четырёх семей из рядов, без подстановок)");
-const engineScheme = build(FULL, "engine"), auditFull = built["кандидат v3 целиком"], v1Scheme = built["v1 как есть"];
+const engineScheme = build(FULL_R2, "engine"), auditFull = built["кандидат v3 целиком"], v1Scheme = built["v1 как есть"];
 for (const [name, b] of [["кандидат v3, схема аудита", auditFull], ["кандидат v3, как в движке", engineScheme], ["v1 как есть", v1Scheme]]) {
   const cells = WINDOWS.map(from => sim(b.target, from));
   result.engine_scheme.push({ variant: name, values: cells });
@@ -147,6 +152,21 @@ for (const [name, b] of [["кандидат v3, схема аудита", auditF
   const declared = POLICY_V3_CANDIDATE.decision_record.evidence.as_executed.values, actual = result.engine_scheme[1].values;
   result.as_executed_same = actual.every((c, w) => c.every((v, k) => Math.abs(v - declared[w][k]) < 1e-9));
   console.log(`   строка контракта as_executed: ${result.as_executed_same ? "= расчёт" : "≠ расчёт: " + declared.map(cell).join("  ·  ")}`);
+}
+// ---------- 3а. Ревизия 3: выход пола капитуляции по трём фиксам ----------
+{
+  const r3 = { audit: build(FULL), engine: build(FULL, "engine") };
+  const floorStats = b => { let days = 0, entries = 0, prev = 0; b.detectors.forEach((d, i) => { if (rows[i].date < "2013-01-01") return; if (d.cf) { days++; if (!prev) entries++; } prev = d.cf; }); return { days, entries }; };
+  result.revision_3 = {};
+  console.log("\n3а. Ревизия 3: пол капитуляции снимается на третьем фиксе подряд без «дёшево»");
+  for (const [name, b, base] of [["схема аудита", r3.audit, auditFull], ["как в движке", r3.engine, engineScheme]]) {
+    const cells = WINDOWS.map(from => sim(b.target, from)), before = WINDOWS.map(from => sim(base.target, from));
+    const stats = { r2: floorStats(base), r3: floorStats(b) }, differ = rows.filter((r, i) => r.date >= "2013-01-01" && b.target[i] !== base.target[i]).length;
+    result.revision_3[name] = { revision_2: before, revision_3: cells, floor_days: stats, target_days_changed: differ };
+    console.log(`   ${name.padEnd(14)} ревизия 2: ${before.map(cell).join("  ·  ")}`);
+    console.log(`   ${"".padEnd(14)} ревизия 3: ${cells.map(cell).join("  ·  ")}`);
+    console.log(`   ${"".padEnd(14)} дней пола (с 2013): ${stats.r2.days} → ${stats.r3.days}, включений ${stats.r2.entries} → ${stats.r3.entries}; дней с другой целью ${differ}`);
+  }
 }
 const differDays = from => rows.map((r, i) => (r.date >= from && engineScheme.target[i] !== auditFull.target[i] ? 1 : 0)).reduce((a, b) => a + b, 0);
 result.engine_vs_audit_target_days = Object.fromEntries(WINDOWS.map(from => [from, differDays(from)]));
@@ -168,15 +188,16 @@ function inputsAt(i) {
 // Пошаговый расчёт от того же старта, что и холодный старт движка: состояние и цель v1 на первый день.
 function stepwise(flags, fromIndex) {
   const full = build(flags, "engine"), target = [];
-  let st = { s: v1Scheme.state[fromIndex], p: null, n: 0 }, closes = v1Detectors[fromIndex].live ? 3 : 0;
+  let st = { s: v1Scheme.state[fromIndex], p: null, n: 0 }, closes = v1Detectors[fromIndex].live ? 3 : 0, cap = { cf: 0, cx: 0 };
   for (let i = fromIndex; i < rows.length; i++) {
     if (i === fromIndex) { target.push(v1Scheme.target[i]); continue; }
     st = dailyHysteresisStepV3(st, full.candidate[i]);
     closes = full.detectors[i].live ? Math.min(3, closes + 1) : 0;
     const valuation = scoreValuationV3({ percentile: rows[i].families.mvrvPct, percentileDeep: flags.twoWindows ? X[i].deep : null });
-    let t = allocationDecisionV3({ strategic: st.s, floorCloses: flags.floor === "graduated" ? closes : full.detectors[i].live ? 3 : 0, cheap: valuation.cheap }).target_pct;
-    const cap = POLICY_V1.allocation_overlays;
-    if (!flags.noDead && finite(rows[i].families.mvrvPct) && rows[i].families.mvrvPct >= cap.euphoria_min_mvrv_percentile && t > cap.euphoria_cap_pct) t = cap.euphoria_cap_pct;
+    cap = flags.capExit ? capitulationFloorStepV3(cap, valuation.cheap) : { cf: valuation.cheap ? 1 : 0, cx: 0 };
+    let t = allocationDecisionV3({ strategic: st.s, floorCloses: flags.floor === "graduated" ? closes : full.detectors[i].live ? 3 : 0, cheap: cap.cf === 1 }).target_pct;
+    const euphoria = POLICY_V1.allocation_overlays;
+    if (!flags.noDead && finite(rows[i].families.mvrvPct) && rows[i].families.mvrvPct >= euphoria.euphoria_min_mvrv_percentile && t > euphoria.euphoria_cap_pct) t = euphoria.euphoria_cap_pct;
     target.push(t);
   }
   return target;

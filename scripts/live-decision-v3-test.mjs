@@ -169,7 +169,7 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
 {
   const good=drive([[at(0,3),{cand:"defensive"}],[at(0,6),{cand:"defensive",mvrv:8,s:{deep:8,price:"below200w"}}]]).outs[1].decision;
   const tamper=fn=>{const d=clone(good);fn(d);return reproduceDecisionV3(d);};
-  assert.deepEqual([tamper(d=>{d.target_pct=5;}).ok,tamper(d=>{d.binding_overlays=[];}).ok,tamper(d=>{d.base_target_pct=20;}).ok,tamper(d=>{d.inputs.cheap=false;}).ok,tamper(d=>{d.inputs.floor_closes=3;}).ok,tamper(d=>{d.strategic="transition";}).ok,tamper(d=>{d.regime_targets_pct.constructive=50;}).ok],[false,false,false,false,false,false,false]);
+  assert.deepEqual([tamper(d=>{d.target_pct=5;}).ok,tamper(d=>{d.binding_overlays=[];}).ok,tamper(d=>{d.base_target_pct=20;}).ok,tamper(d=>{d.inputs.capitulation_floor.active=false;}).ok,tamper(d=>{d.inputs.floor_closes=3;}).ok,tamper(d=>{d.strategic="transition";}).ok,tamper(d=>{d.regime_targets_pct.constructive=50;}).ok],[false,false,false,false,false,false,false]);
   assert.deepEqual([tamper(d=>{d.policy_hash="0".repeat(64);}).reason,tamper(d=>{d.policy_id="btc-decision-suite-v9";}).reason,reproduceDecisionV3(null).reason,tamper(d=>{d.status="странный";}).ok],["unknown_suite_or_hash","unknown_suite_or_hash","decision_missing",false]);
   assert.equal(tamper(d=>{d.status="paused";}).ok,false,"пауза с конечной целью не проходит");
   // Запись прежнего набора проверяется его правилом: журнал и стартовый снимок выпуска остаются проверяемыми.
@@ -283,8 +283,8 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
   // Сверяются целые строки исходника: закомментированная или переписанная проводка проверку не пройдёт.
   const lines=text=>text.replace(/\r\n/g,"\n").split("\n");
   assert.ok(lines(selfTest).includes('const supersededSuite=acceptsSupersededSuiteV3(s.decision,{strict:process.env.REQUIRE_LIVE==="1"});'),"кандидат на публикацию обязан нести решение боевого набора");
-  assert.ok(lines(selfTest).includes("const liveSuite=supersededSuite?POLICY_SUITE_V1:POLICY_SUITE_V3;"));
-  assert.ok(lines(watcher).includes("  const supersededInWindow=acceptsSupersededSuiteV3(d,{strict:!(ageHours<=1.5)}),suite=supersededInWindow?POLICY_SUITE_V1:POLICY_SUITE_V3;"),"сторож принимает прежний набор только в окне выпуска");
+  assert.ok(lines(selfTest).includes("const liveSuite=supersededRevision?supersededRevision.suite:supersededSuite?POLICY_SUITE_V1:POLICY_SUITE_V3;"));
+  assert.ok(lines(watcher).includes("  const supersededInWindow=acceptsSupersededSuiteV3(d,{strict:!(ageHours<=1.5)}),suite=supersededInWindow?supersededMetadataV3(d)?.suite??POLICY_SUITE_V1:POLICY_SUITE_V3;"),"сторож принимает прежний набор только в окне выпуска");
 }
 
 console.log(`Live decision v3 OK: ${POLICY_SUITE_V3.id} ${POLICY_SUITE_V3.contract_sha256.slice(0,12)} — suite lock, decision record from the engine view, reproduction, daily-fix regime state, cause of regime change`);

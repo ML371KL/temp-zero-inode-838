@@ -1,9 +1,11 @@
 /*
- * BTC decision suite v3 — теневой кандидат (аудит 2026-10-10) и движок теневых линий.
+ * BTC decision suite v3 — кандидат (аудит 2026-10-10), с выпуска 2.15.0 — боевой движок, и движок теневых линий.
  *
- * НЕ управляет живым решением. Живую цель по-прежнему задаёт замороженная политика v1; этот модуль
- * форвард-монитор вызывает на каждом снимке, чтобы четыре теневые линии копили форвардные
- * доказательства по процедуре POLICY.md:
+ * С выпуска 2.15.0 линия policy_v3_shadow этого модуля задаёт боевое решение (docs/policy-suite-v3.mjs);
+ * ревизия 3 (05.12.2026, выпуск 2.16.0) — подтверждение аварии по разбросу площадок, выход пола
+ * капитуляции после трёх фиксов без «дёшево» и счёт OI в монетах, см. changes[*].revision_3. Текст ниже
+ * — объявление кандидата, как оно было написано. Модуль вызывается на каждом снимке, чтобы четыре линии
+ * копили форвардные доказательства по процедуре POLICY.md:
  *   policy_v3_shadow — кандидат: суточный такт и исправленные измерения (см. decision_record);
  *   v1_daily_close   — v1 как опубликована, но режим и оверлеи читаются раз в сутки;
  *   v1_floor_handoff — v1, у которой recovery-пол снимается по провалу подтверждений, а не по росту оценки;
@@ -38,8 +40,10 @@ export const POLICY_V3_CANDIDATE = deepFreeze({
   version: 1,
   // Ревизия 2 (09.11.2026): нога потоков бирж не принимает скачок остатка в сутки переразметки
   // за недельный приток — см. changes[exchange_flow_from_reserve].revision_2.
-  revision: 2,
-  revised: "2026-11-09",
+  // Ревизия 3 (05.12.2026, решение владельца, выпуск 2.16.0): changes[integrity_dispersion_confirmed],
+  // changes[capitulation_floor_exit], changes[oi_in_coins].
+  revision: 3,
+  revised: "2026-12-05",
   status: "shadow_candidate",
   created: "2026-10-10",
   base_suite: "btc-decision-suite-v1",
@@ -60,6 +64,15 @@ export const POLICY_V3_CANDIDATE = deepFreeze({
   ladder: POLICY_V1.ladder,
   floor_ladder_pct: POLICY_V2_CANDIDATE.floor_ladder_pct,
   capitulation_floor_pct: OVERLAYS_V1.capitulation_floor_pct,
+  // Ревизия 3. Пол капитуляции включается на первом фиксе с «дёшево», снимается на третьем фиксе подряд
+  // без «дёшево»; фикс с «дёшево» обнуляет счёт, пропущенные сутки — тоже (missed_day_resets_streaks).
+  capitulation_floor_exit_fixes: 3,
+  // Ревизия 3. Аварийный режим линии policy_v3_shadow. Условие — замок market_integrity_v1 как есть
+  // (integrityPartsV3 — его порт, разложенный на причины). Депег (≥ 10 % или 5 %/двойной от 1 % с
+  // подтверждением рынком) — сразу. Разброс площадок без депега (≥ 300 б.п. в одной группе или ≥ 100 б.п. в
+  // обеих) — на втором снимке сборщика подряд с тем же условием и не раньше чем через min_span_minutes
+  // после первого (повторный прогон через минуту не подтверждает). Выход — как был: первый снимок без условия.
+  integrity_confirmation: { dispersion_confirm_snapshots: 2, min_span_minutes: 10, depeg_immediate: true },
   scoring: {
     // У кандидата голосуют все семьи v1. Исключение семьи CFTC проверяется отдельной линией v1_no_cftc
     // (lines.v1_no_cftc.excluded_families): история её вклад не различает — decision_record.rejected.
@@ -69,6 +82,9 @@ export const POLICY_V3_CANDIDATE = deepFreeze({
     valuation: { expensive_min_percentile: 82, extreme_min_percentile: 95, cheap_max_percentile: OVERLAYS_V1.capitulation_max_mvrv_percentile, recovery_anchor_below_percentile: 25, deep_min_points: 2000, deep_max_age_days: 5 },
     trend: { ma_200d_points: 200, ma_20w_points: 140, ma_200w_points: 1400, max_age_days: 4 },
     recovery: { good_min_supports: 2, watch_min_supports: 1 },
+    // Ревизия 3. Семья «цена × OI» (тактика): пороги — замка scoring_and_regimes_v1 как есть, изменение OI
+    // за 7 дней — в монетах (BTC) по площадкам, общим с базой; доллары остаются весами funding.
+    oi: { unit: "BTC", change_days: 7, min_venues: 2, price_down_pct: -5, price_up_pct: 3, oi_build_pct: 3, oi_fast_pct: 15, oi_purge_pct: -8, oi_stable_abs_pct: 8 },
     removed_rules: ["euphoria_safety_cap", "distribution_detector"],
   },
   decision_record: {
@@ -170,8 +186,32 @@ export const POLICY_V3_CANDIDATE = deepFreeze({
         why: "Они не могут сработать по построению: потолок требует цели выше 60 %, а гейт оценки уже с 82-го перцентиля не пускает режимы 95 и 100 %; «Дистрибуция» требует высокой оценки и цены ниже обеих средних одновременно.",
         numbers: "Якорь «Дистрибуции» стоял 694 дня с 2013 года, тренд при этом не был отрицательным ни разу; срабатываний потолка ноль. Без обоих правил результат на истории тот же: 43,0 / 1,39 / −40,8.",
       },
+      {
+        id: "integrity_dispersion_confirmed",
+        v1: "Аварийный режим включается на первом же снимке, где выполнено условие целостности рынка: депег крупного стейблкоина или разброс цен площадок (≥ 300 б.п. в одной группе котирования или ≥ 100 б.п. в обеих).",
+        v3: "Как в v1, но разброс площадок без депега принимается на втором снимке сборщика подряд с тем же условием (и не раньше чем через 10 минут после первого). На первом снимке детектор — «наблюдение, ждёт подтверждения следующим снимком», решение не меняется. Депег (≥ 10 %, либо ≥ 5 % или двойной от 1 % с подтверждением рынком) — сразу. Выход — как в v1: первый снимок без условия возвращает прежнюю цель.",
+        revision_3: "05.12.2026, решение владельца. Условие замка market_integrity_v1 не меняется (integrityPartsV3 — его порт, разложенный на депег и разброс); подтверждение — функция integrityConfirmStepV3, её счёт снимков переносится в записи решения (decision.inputs.integrity). Линии атрибуции v1_* и линия прежних правил policy_v1_frozen остаются на правиле v1.",
+        why: "Детектор задуман для депега и отказа площадки. Разброс 1–5 % на несколько минут в каскаде ликвидаций — дыра в ликвидности: цены площадок при движении ±8 % за четверть часа запрашиваются не в одну миллисекунду. Аварийный режим по такому снимку продаёт позицию на минимуме обвала и возвращает её через 15 минут.",
+        numbers: "С 19.07.2026 аварийный режим включался один раз: 04.12.2026 в 23:09 UTC, медиана USD-площадок 41 991 $, разброс USD 497 б.п. и USDT 264 б.п., отклонение USDT 0,19 % (депега нет); в 22:54 разброс USD был 87 б.п., в 23:24 — 26 б.п. Цель 5 → 0 → 5 % за 15 минут, BTC за эти 15 минут вырос на 7,6 %. По новому правилу этот эпизод — «наблюдение, ждёт подтверждения», цель не меняется.",
+      },
+      {
+        id: "capitulation_floor_exit",
+        v1: "Пол капитуляции 40 % включается и снимается на каждом фиксе по признаку «дёшево» этого фикса (оба окна MVRV ≤ 10-го перцентиля).",
+        v3: "Включение — как было, на первом фиксе с «дёшево». Снятие — на третьем фиксе подряд без «дёшево»; фикс с «дёшево» обнуляет счёт, пропущенные сутки — тоже.",
+        revision_3: "05.12.2026, решение владельца. Счёт фиксов без «дёшево» живёт в состоянии линии (cf, cx); состояние прежней ревизии без этих полей переносится по признаку «дёшево» её последнего фикса.",
+        why: "Порог «дёшево» — граница по цене (на 05.12.2026 около 48 тыс. $): при реализованной волатильности 74 % её пересекает отскок на 7–8 %. В 2018–19 и 2022–23 годах пол без зазора включался и снимался 18 раз за 134 дня пола. История считает исполнение на фиксе, а панель исполняет асимметрично: повышение — тремя траншами со следующих суток, понижение — сразу; пол, проживший сутки-двое, не успевает набраться, но всегда продаётся. Довод — исполнимость, а не доходность.",
+        numbers: "Разбор 05.12.2026 (с 2015 года, перцентили только по прошлому; 40 % в дни пола, 5 % в остальные): без зазора — 134 дня пола и 18 включений, капитал 1,823 при исполнении на фиксе и 1,744 траншами; снятие после трёх фиксов подряд — 166 дней и 12 включений, 1,830 и 1,820. На реконструкции архива правилами движка (scripts/variants-history.mjs, раздел 3а; дневная сетка, 10 б.п. на оборот), с 2013 года · с 06.2018 · эра ETF: кандидат как в движке — 42,4 / 1,38 / −40,4 · 33,2 / 1,16 / −38,6 · 17,4 / 0,75 / −15,5, с выходом по трём фиксам — 43,8 / 1,41 / −41,4 · 35,7 / 1,22 / −38,6 · 17,4 / 0,75 / −15,5; дней пола с 2013 года 255 → 315, включений 32 → 24. Описание, а не доказательство: два независимых эпизода, in-sample.",
+      },
+      {
+        id: "oi_in_coins",
+        v1: "Семья «цена × OI» и суточный сброс OI складывают открытый интерес площадок в долларах.",
+        v3: "Изменение OI считается в монетах (BTC) по площадкам, общим с базой: Deribit — open_interest / mark_price (бессрочный инверсный, OI в долларах), Hyperliquid — openInterest, OKX — oiCcy, Kraken PF — openInterest. Пороги семьи прежние. Доллары остаются весами funding.",
+        revision_3: "05.12.2026, решение владельца. Пороги — scoring.oi (равны замку scoring_and_regimes_v1), балл — scoreOiQualityV3; сборщик пересчитывает карточку oi_quality вне замка v1. Строки истории прежней формы переводятся в монеты делением долларов на цену строки, чтобы семидневная база была сразу. На цель не влияет: блок «Плечо» в среднесрочном счёте весит 0; меняет тактику и детекторы плеча и short squeeze.",
+        why: "У линейных площадок OI в долларах — монеты × цена: неделя −25 % сама даёт −25 % «OI». Правило «цена ↓, OI ↓ больше 8 % → +1, очистка» могло сработать без единой закрытой позиции, а рост позиций прятался.",
+        numbers: "02.12 00:54 → 05.12 00:54 UTC: OI четырёх площадок в монетах ≈ 84,5 → 104,1 тыс. BTC (+23 %: Hyperliquid +37 %, Deribit +44 %, OKX без изменений), а в долларах −7 % — панель писала «OI стабилен» и «слом спроса при спокойном плече». В монетах это «цена ↓, OI ↑» (балл −2): позиции наращивали в падение.",
+      },
     ],
-    unchanged: "Лестница 0 / 5 / 20 / 45 / 95 / 100, полосы блоков ±20, состав голосующих семей, дерево гейтов с якорем понижения на спросе, гейт оценки, макрошок и его запрет на пол, право recovery поднимать вердикт до переходного, пол капитуляции 40 %.",
+    unchanged: "Лестница 0 / 5 / 20 / 45 / 95 / 100, полосы блоков ±20, состав голосующих семей, дерево гейтов с якорем понижения на спросе, гейт оценки, макрошок и его запрет на пол, право recovery поднимать вердикт до переходного, пол капитуляции 40 % и его порог включения, условие целостности рынка, пороги семьи «цена × OI».",
     rejected: [
       {
         id: "cftc_not_voting",
@@ -240,7 +280,7 @@ export function policyV3CandidateMetadata() {
 
 export const SHADOW_VARIANTS_STATE_VERSION = 1;
 
-const DAY = 86_400_000, HOUR = 3_600_000;
+const DAY = 86_400_000, HOUR = 3_600_000, MINUTE = 60_000;
 const DEGRADED = ["insufficient", "emergency"];
 const REGIMES = POLICY_V1.strategic_order.filter(x => !DEGRADED.includes(x));
 const SCORING = POLICY_V3_CANDIDATE.scoring, FIX = POLICY_V3_CANDIDATE.daily_fix;
@@ -550,6 +590,57 @@ export function allocationDecisionV3({ strategic, floorCloses = 0, cheap = false
   if (cheap && target < POLICY_V3_CANDIDATE.capitulation_floor_pct) { target = POLICY_V3_CANDIDATE.capitulation_floor_pct; binding.push("capitulation_floor"); }
   return { base_target_pct: base, target_pct: target, binding_overlays: binding, floor_level_pct: level };
 }
+// Ревизия 3. Пол капитуляции на фиксе: включается фиксом с «дёшево», снимается на exit-м фиксе подряд без
+// него. prev — {cf, cx} прошлого фикса (cf 1 — пол стоит, cx — фиксов подряд без «дёшево»); consecutive=false
+// (пропущенные сутки) начинает счёт заново. В allocationDecisionV3 вместо «дёшево» идёт cf === 1.
+export function capitulationFloorStepV3(prev, cheap, { consecutive = true } = {}) {
+  const exit = POLICY_V3_CANDIDATE.capitulation_floor_exit_fixes;
+  if (cheap === true) return { cf: 1, cx: 0 };
+  if (prev?.cf !== 1) return { cf: 0, cx: 0 };
+  const cx = (consecutive && Number.isInteger(prev.cx) && prev.cx >= 0 ? prev.cx : 0) + 1;
+  return cx >= exit ? { cf: 0, cx: 0 } : { cf: 1, cx };
+}
+
+// Ревизия 3. Порт замка market_integrity_v1 (classifyIntegrity), разложенный на причины: состояние то же,
+// что у замка (равенство — в тесте), плюс что именно его включило — депег или разброс площадок.
+export function integrityPartsV3({ peg = null, disp = null, majorDevs = [], usdSpread = null, usdtSpread = null } = {}) {
+  const devs = Array.isArray(majorDevs) ? majorDevs : [];
+  const catastrophicPeg = devs.some(x => finite(x) && Number(x) >= 10), extremePeg = devs.some(x => finite(x) && Number(x) >= 5), doublePeg = devs.length === 2 && devs.every(x => finite(x) && Number(x) >= 1);
+  const doubleDisp = finite(usdSpread) && finite(usdtSpread) && Number(usdSpread) >= 100 && Number(usdtSpread) >= 100, extremeDisp = [usdSpread, usdtSpread].filter(finite).some(x => Number(x) >= 300);
+  const marketConfirm = doubleDisp || extremeDisp || (finite(disp) && Number(disp) >= 50);
+  const depeg = catastrophicPeg || ((extremePeg || doublePeg) && marketConfirm), dispersion = doubleDisp || extremeDisp;
+  const watch = (extremePeg || doublePeg) || (finite(peg) && Number(peg) >= .5) || (finite(disp) && Number(disp) >= 50);
+  return { state: depeg || dispersion ? "fired" : watch ? "watch" : "calm", depeg, dispersion };
+}
+// Ревизия 3. Подтверждение аварии линии policy_v3_shadow. prev — счёт снимков подряд с разбросом площадок
+// из прошлого снимка ({since, snapshots} или null), parts — integrityPartsV3 этого снимка. Депег — авария
+// сразу; разброс без депега — на втором снимке подряд и не раньше min_span_minutes от первого; до того
+// состояние "pending" (детектор «наблюдение, ждёт подтверждения»). Счёт снимков чужой формы или из
+// будущего — его нет. Чистая функция: время — параметром.
+export function integrityConfirmStepV3(prev, parts, now) {
+  const C = POLICY_V3_CANDIDATE.integrity_confirmation, t = toMs(now), p = parts && typeof parts === "object" ? parts : {};
+  // Без годного времени подтверждать нечем — авария по правилу v1: защита не выключается неисправностью часов.
+  if (t === null) return { state: p.depeg === true || p.dispersion === true ? "fired" : p.state === "watch" ? "watch" : "calm", hard: p.depeg === true || p.dispersion === true, by: p.depeg === true ? "depeg" : p.dispersion === true ? "dispersion" : null, streak: null };
+  const since = prev && typeof prev === "object" && typeof prev.since === "string" ? Date.parse(prev.since) : NaN;
+  const carried = Number.isFinite(since) && since <= t && Number.isInteger(prev.snapshots) && prev.snapshots >= 1 ? prev : null;
+  const streak = p.dispersion === true ? { since: carried ? carried.since : iso(t), snapshots: carried ? carried.snapshots + 1 : 1 } : null;
+  const confirmed = !!streak && streak.snapshots >= C.dispersion_confirm_snapshots && t - Date.parse(streak.since) >= C.min_span_minutes * MINUTE;
+  const depeg = p.depeg === true && C.depeg_immediate === true;
+  const state = depeg || confirmed ? "fired" : streak ? "pending" : p.state === "watch" || p.depeg === true ? "watch" : "calm";
+  return { state, hard: depeg || confirmed, by: depeg ? "depeg" : confirmed ? "dispersion" : null, streak };
+}
+
+// Ревизия 3. Семья «цена × OI» на изменении OI в монетах. Пороги — замка scoring_and_regimes_v1 (scoring.oi);
+// изменения — проценты за 7 дней (цена — по ценовому ряду панели, OI — сумма площадок, общих с базой).
+export function scoreOiQualityV3({ priceChange7dPct = null, oiChange7dPct = null } = {}) {
+  const P = SCORING.oi, p7 = num(priceChange7dPct), oi7 = num(oiChange7dPct);
+  if (p7 === null || oi7 === null) return { score: null, text: "история накапливается" };
+  if (p7 < P.price_down_pct && oi7 > P.oi_build_pct) return { score: -2, text: "цена ↓, OI ↑" };
+  if (p7 > P.price_up_pct && oi7 > P.oi_fast_pct) return { score: -1, text: "рост на быстром наборе OI" };
+  if (p7 < P.price_down_pct && oi7 < P.oi_purge_pct) return { score: 1, text: "очистка OI на падении" };
+  if (Math.abs(oi7) < P.oi_stable_abs_pct) return { score: 0, text: "OI стабилен" };
+  return { score: 0, text: "смешанная динамика" };
+}
 
 // ===== Движок =====
 
@@ -566,8 +657,12 @@ function normalizeInputs(inputs) {
   const state = str(v1.state), candidate = str(v1.candidate);
   const observed = {};
   for (const key of ["mvrv", "coinmetrics", "etf", "network", "market", "macro_liquidity", "macro_conditions", "macro_stress"]) if (str(inputs.observed_at?.[key])) observed[key] = inputs.observed_at[key];
+  const hard = inputs.hard_override === true || (typeof inputs.hard_override === "string" && inputs.hard_override !== "") || state === "emergency" || candidate === "emergency";
   return {
-    hard: inputs.hard_override === true || (typeof inputs.hard_override === "string" && inputs.hard_override !== "") || state === "emergency" || candidate === "emergency",
+    // hard — авария по правилу v1 (линии атрибуции v1_*); hardV3 — авария линии policy_v3_shadow: признак
+    // integrityConfirmStepV3 от сборщика (ревизия 3), а без него — как v1 (архивные прогоны, старые входы).
+    hard,
+    hardV3: typeof inputs.hard_override_v3 === "boolean" ? inputs.hard_override_v3 : hard,
     v1: { state, candidate, critical_ok: typeof v1.critical_ok === "boolean" ? v1.critical_ok : null, target_pct: num(v1.target_pct), recovery_state: str(v1.recovery_state), macro_shock_state: str(v1.macro_shock_state), distribution_state: str(v1.distribution_state), mvrv_percentile: num(v1.mvrv_percentile) },
     families,
     series: inputs.series && typeof inputs.series === "object" ? inputs.series : {},
@@ -605,7 +700,7 @@ function v3Inputs(now, inp) {
   const macroShock = macroShockStateV1Port(families.macro);
   const recovery = recoveryStateV1Port({ anchor: valuation.anchor, trend: trend.score, etf: families.demand.etf, exchangeSupply: exchange.score });
   const critical = !v1Insufficient(inp) && strategicCriticalV1Port(families, exclude);
-  const candidate = strategicCandidateV1Port({ families, criticalOk: critical, hardOverride: inp.hard, macroShockState: macroShock, distributionState: "calm", recoveryState: recovery.state, exclude });
+  const candidate = strategicCandidateV1Port({ families, criticalOk: critical, hardOverride: inp.hardV3, macroShockState: macroShock, distributionState: "calm", recoveryState: recovery.state, exclude });
   if (v1Insufficient(inp)) notes.push("v1_insufficient");
   if (network.score === null) notes.push(`network_unavailable:${network.reason ?? "no_legs"}`);
   else if (network.reason) notes.push(`network_partial:${network.reason}`);
@@ -652,23 +747,35 @@ export function evaluateV3Inputs({ now, inputs } = {}) {
   return t === null || !inp ? null : v3Inputs(t, inp);
 }
 
-function waitingView(inp, extra = {}) {
-  return { target_pct: inp.hard ? POLICY_V1.ladder.emergency : null, state: inp.hard ? "emergency" : null, candidate: null, ...extra, reason_codes: [inp.hard ? "emergency_override" : "waiting_v1_state"] };
+function waitingView(inp, extra = {}, hard = inp.hard) {
+  return { target_pct: hard ? POLICY_V1.ladder.emergency : null, state: hard ? "emergency" : null, candidate: null, ...extra, reason_codes: [hard ? "emergency_override" : "waiting_v1_state"] };
+}
+// Пол капитуляции в состоянии линии (ревизия 3): cf — пол стоит, cx — фиксов подряд без «дёшево». Состояние
+// прежней ревизии этих полей не знает: пол переносится по признаку «дёшево» её последнего фикса (по правилу
+// ревизии 2 он стоял ровно тогда; до первого фикса — по оверлеям), счёт — с нуля. Поля есть, но негодны —
+// состояние негодно целиком: холодный старт, а не полуправда.
+const CAP_EXIT = POLICY_V3_CANDIDATE.capitulation_floor_exit_fixes;
+function capOf(prev) {
+  if (prev.cf === undefined && prev.cx === undefined)
+    return { cf: prev.in && typeof prev.in === "object" ? (prev.in.families?.valuation?.v3 === 1 ? 1 : 0) : Array.isArray(prev.ov) && prev.ov.includes("capitulation_floor") ? 1 : 0, cx: 0 };
+  return (prev.cf === 0 || prev.cf === 1) && Number.isInteger(prev.cx) && prev.cx >= 0 && prev.cx < CAP_EXIT && (prev.cf === 1 || prev.cx === 0) ? { cf: prev.cf, cx: prev.cx } : null;
 }
 
-// policy_v3_shadow: суточный такт, свой счёт четырёх семей, пол ступенями.
+// policy_v3_shadow: суточный такт, свой счёт четырёх семей, пол ступенями, пол капитуляции с выходом по
+// трём фиксам и авария по правилу ревизии 3 (hardV3: разброс площадок — только подтверждённый).
 function stepV3(now, inp, prev) {
-  const rungs = POLICY_V3_CANDIDATE.floor_ladder_pct.length, reasons = [];
-  let st = validDaily(prev, now) && validFloor(prev) ? prev : null, blind = false, tact = "between_fixes";
+  const rungs = POLICY_V3_CANDIDATE.floor_ladder_pct.length, reasons = [], hard = inp.hardV3;
+  let st = null, blind = false, tact = "between_fixes";
+  if (validDaily(prev, now) && validFloor(prev)) { const cap = capOf(prev); if (cap) st = { ...prev, ...cap }; }
   if (!st) {
     // Холодный старт: линия наследует состояние и цель v1 и ждёт для этого настоящего режима.
-    if (!REGIMES.includes(inp.v1.state)) return { state: null, view: waitingView(inp, { base_target_pct: null, fix_at: null, next_fix_at: null, floor: { active: false, rung: null, level_pct: null, closes: 0 }, binding_overlays: [], pending: null, inputs: null }) };
+    if (!REGIMES.includes(inp.v1.state)) return { state: null, view: waitingView(inp, { base_target_pct: null, fix_at: null, next_fix_at: null, floor: { active: false, rung: null, level_pct: null, closes: 0 }, capitulation: { active: false, clear_fixes: 0, need: CAP_EXIT }, binding_overlays: [], pending: null, inputs: null }, hard) };
     const start = v1Decision(inp.v1.state, inp), floorLive = inp.v1.recovery_state === OVERLAYS_V1.recovery_detector_state && inp.v1.macro_shock_state !== OVERLAYS_V1.recovery_blocked_by_macro_shock_state;
-    st = { s: inp.v1.state, p: null, n: 0, d: coldFixDay(now), at: iso(now), tg: inp.v1.target_pct ?? start.target_pct, fl: floorLive ? rungs : 0, ov: start.binding_overlays, c: REGIMES.includes(inp.v1.candidate) ? inp.v1.candidate : inp.v1.state, in: null };
+    st = { s: inp.v1.state, p: null, n: 0, d: coldFixDay(now), at: iso(now), tg: inp.v1.target_pct ?? start.target_pct, fl: floorLive ? rungs : 0, cf: start.binding_overlays.includes("capitulation_floor") ? 1 : 0, cx: 0, ov: start.binding_overlays, c: REGIMES.includes(inp.v1.candidate) ? inp.v1.candidate : inp.v1.state, in: null };
     tact = "cold_start";
   } else {
     const clock = fixClockV3(now, st.d);
-    if (clock.due && inp.hard) tact = "fix_deferred";
+    if (clock.due && hard) tact = "fix_deferred";
     else if (clock.due) {
       const calc = v3Inputs(now, inp);
       if (!REGIMES.includes(calc.candidate)) { blind = true; tact = "fix_deferred"; reasons.push("insufficient_data", ...calc.notes); }
@@ -676,26 +783,32 @@ function stepV3(now, inp, prev) {
         const consecutive = clock.day === st.d + 1, next = dailyHysteresisStepV3(st, calc.candidate, { consecutive });
         const live = calc.recovery.state === OVERLAYS_V1.recovery_detector_state && calc.macro_shock_state !== OVERLAYS_V1.recovery_blocked_by_macro_shock_state;
         const fl = live ? Math.min(rungs, (consecutive ? st.fl : 0) + 1) : 0;
-        const alloc = allocationDecisionV3({ strategic: next.s, floorCloses: fl, cheap: calc.valuation.cheap });
-        st = { s: next.s, p: next.p, n: next.n, d: clock.day, at: iso(now), tg: alloc.target_pct, fl, ov: alloc.binding_overlays, c: calc.candidate, in: calc.record };
+        const cap = capitulationFloorStepV3(st, calc.valuation.cheap, { consecutive });
+        const alloc = allocationDecisionV3({ strategic: next.s, floorCloses: fl, cheap: cap.cf === 1 });
+        st = { s: next.s, p: next.p, n: next.n, d: clock.day, at: iso(now), tg: alloc.target_pct, fl, cf: cap.cf, cx: cap.cx, ov: alloc.binding_overlays, c: calc.candidate, in: calc.record };
         tact = "fix";
         if (!consecutive) reasons.push("missed_fix_reset");
       }
     }
   }
   const ladder = POLICY_V3_CANDIDATE.floor_ladder_pct, overlays = Array.isArray(st.ov) ? st.ov : [];
-  const codes = inp.hard ? ["emergency_override", tact] : [tact, `base:${st.s}`, ...overlays, ...(st.p ? [`upgrade_pending:${st.p}:${st.n}/${FIX.confirm_fixes_up}`] : []), ...reasons, ...(!blind && Array.isArray(st.in?.notes) ? st.in.notes : [])];
+  // Пол капитуляции стоит без «дёшево» на последнем фиксе — сколько фиксов подряд из нужных до снятия.
+  const capHold = st.cf === 1 && st.cx > 0 ? [`capitulation_floor_hold:${st.cx}/${CAP_EXIT}`] : [];
+  // Условие аварии по правилу v1 есть, по правилу ревизии 3 — ещё нет: разброс площадок ждёт второго снимка.
+  const unconfirmed = inp.hard && !hard ? ["integrity_unconfirmed"] : [];
+  const codes = hard ? ["emergency_override", tact] : [tact, `base:${st.s}`, ...overlays, ...capHold, ...(st.p ? [`upgrade_pending:${st.p}:${st.n}/${FIX.confirm_fixes_up}`] : []), ...unconfirmed, ...reasons, ...(!blind && Array.isArray(st.in?.notes) ? st.in.notes : [])];
   return {
     state: st,
     view: {
-      target_pct: inp.hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,
+      target_pct: hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,
       base_target_pct: POLICY_V3_CANDIDATE.ladder[st.s],
-      state: inp.hard ? "emergency" : st.s,
-      candidate: inp.hard ? "emergency" : REGIMES.includes(st.c) ? st.c : st.s,
+      state: hard ? "emergency" : st.s,
+      candidate: hard ? "emergency" : REGIMES.includes(st.c) ? st.c : st.s,
       fix_at: str(st.at),
       next_fix_at: iso(fixClockV3(now, st.d).next_at),
       floor: { active: st.fl > 0, rung: st.fl > 0 ? st.fl : null, level_pct: st.fl > 0 ? ladder[Math.min(st.fl, ladder.length) - 1] : null, closes: st.fl },
-      binding_overlays: inp.hard ? ["emergency_override"] : overlays,
+      capitulation: { active: st.cf === 1, clear_fixes: st.cx, need: CAP_EXIT },
+      binding_overlays: hard ? ["emergency_override"] : overlays,
       pending: pendingView(st),
       inputs: st.in ?? null,
       reason_codes: [...new Set(codes)],

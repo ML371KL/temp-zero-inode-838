@@ -94,7 +94,9 @@ const suiteLabel=id=>String(id??"").match(/suite-(v\d+)/)?.[1]||"?";
 // не называется: цель изменило правило, а не рынок.
 function policySwitchCause(policySwitch,{strategicFrom,strategicTo,overlaysFrom,overlaysTo}){
   const added=overlaysTo.filter(o=>!overlaysFrom.includes(o)),removed=overlaysFrom.filter(o=>!overlaysTo.includes(o));
-  const parts=[`смена боевых правил ${suiteLabel(policySwitch.from)} → ${suiteLabel(policySwitch.to)}`,...added.map(o=>`${OVERLAY[o]||o} включён`),...removed.map(o=>`${OVERLAY[o]||o} снят`)];
+  // Тот же набор с другим хэшем — ревизия правил (выпуск 2.16.0: ревизия 2 набора v3), а не смена набора.
+  const head=policySwitch.from&&policySwitch.from===policySwitch.to?`ревизия боевых правил ${suiteLabel(policySwitch.to)}`:`смена боевых правил ${suiteLabel(policySwitch.from)} → ${suiteLabel(policySwitch.to)}`;
+  const parts=[head,...added.map(o=>`${OVERLAY[o]||o} включён`),...removed.map(o=>`${OVERLAY[o]||o} снят`)];
   if(strategicFrom!==strategicTo)parts.push(`режим «${REGIME[strategicFrom]||strategicFrom}» → «${REGIME[strategicTo]||strategicTo}»`);
   return{text:parts.join("; "),families:[],detectors:[],candidate_since:null};
 }
