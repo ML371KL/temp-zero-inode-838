@@ -16,7 +16,8 @@ import { TREND_LINE_NAMES_V1, evaluateTrendLinesV1, trendLinesPublicV1 } from ".
 const DAY=86_400_000,YEAR_DAYS=365.25;
 // Линия прежних правил v1 после смены боевого набора (выпуск 2.15.0).
 export const FROZEN_V1_LINE="policy_v1_frozen";
-const suiteIdOfHash=hash=>hash===POLICY_SUITE_V1.contract_sha256?POLICY_SUITE_V1.id:hash===POLICY_SUITE_V3.contract_sha256?POLICY_SUITE_V3.id:null;
+// Прежние ревизии набора v3 (выпуск 2.16.0) — тот же набор: смена ревизии называется ревизией, а не сменой набора.
+const suiteIdOfHash=hash=>hash===POLICY_SUITE_V1.contract_sha256?POLICY_SUITE_V1.id:hash===POLICY_SUITE_V3.contract_sha256||(POLICY_SUITE_V3.superseded_revisions||[]).some(r=>r.contract_sha256===hash)?POLICY_SUITE_V3.id:null;
 // ПРЕДЕЛЫ ХРАНЕНИЯ списков монитора — в одном месте: ими пользуется сам монитор и по ним считается
 // проекция размера снимка «все лимиты разом» (publicSnapshotAtLimitsV1). Предел списка, которого нет
 // в этом перечне, проекция не увидит — так страж размера не видел событий решения.

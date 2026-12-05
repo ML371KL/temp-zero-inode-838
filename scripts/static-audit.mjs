@@ -431,12 +431,15 @@ for(const [re,why] of [
   // prevFix — чем входы ПРОШЛОГО фикса отличались от входов последнего (тогда в состоянии режима есть fix_diff);
   // form215 — снимок формы 2.15.0, какой лежит на витрине в окне выпуска: без карточек детекторов боевого правила,
   // без уровней всей истории и цены правила, без разницы фиксов.
-  function mk3({now,scores={},own={},mvrv=42,deep=mvrv,fix=null,strategic=null,floor=0,pending=null,hard=false,fixHoursAgo=3.5,tactical="balanced",events=[],extra={},view,prevFix=null,form215=false}){
+  function mk3({now,scores={},own={},mvrv=42,deep=mvrv,fix=null,strategic=null,floor=0,pending=null,hard=false,fixHoursAgo=3.5,tactical="balanced",events=[],extra={},view,prevFix=null,form215=false,capActive=null,capClear=0,close=null}){
     const cur=calc3({now,scores,own,mvrv,deep,hard}),at=fix?calc3({now,scores:{...scores,...fix.scores},own:{...own,...fix.own},mvrv:fix.mvrv??mvrv,deep:"deep" in fix?fix.deep:deep}):hard?calc3({now,scores,own,mvrv,deep}):cur;
-    const state=strategic??at.candidate,alloc=E3.allocationDecisionV3({strategic:state,floorCloses:floor,cheap:at.valuation.cheap}),fixMs=now-fixHoursAgo*HOUR,generatedAt=new Date(now-5*60e3).toISOString();
+    // Пол капитуляции (выпуск 2.16.0): стоит, пока не прошло три фикса подряд без «дёшево» — capActive/capClear.
+    const capOn=capActive??at.valuation.cheap,capitulation={active:capOn,clear_fixes:capOn?capClear:0,need:E3.POLICY_V3_CANDIDATE.capitulation_floor_exit_fixes};
+    if(Number.isFinite(close))cur.record.families={trend:{close}};
+    const state=strategic??at.candidate,alloc=E3.allocationDecisionV3({strategic:state,floorCloses:floor,cheap:capOn}),fixMs=now-fixHoursAgo*HOUR,generatedAt=new Date(now-5*60e3).toISOString();
     const record={blocks:at.blocks,families:Object.fromEntries(Object.keys(OWN).map(f=>[f,{v3:at.families[OWN[f]][f]}])),mvrv_percentile:at.record.mvrv_percentile,mvrv_percentile_deep:at.record.mvrv_percentile_deep,deep_window_used:at.record.deep_window_used,recovery:at.recovery,macro_shock_state:at.macro_shock_state,notes:[]};
     const line=view!==undefined?view:{target_pct:hard?0:alloc.target_pct,base_target_pct:alloc.base_target_pct,state:hard?"emergency":state,candidate:hard?"emergency":at.candidate,fix_at:new Date(fixMs).toISOString(),next_fix_at:new Date(E3.fixClockV3(now,Math.floor(fixMs/DAY)).next_at).toISOString(),
-      floor:{active:floor>0,rung:floor||null,level_pct:alloc.floor_level_pct,closes:floor},binding_overlays:hard?["emergency_override"]:alloc.binding_overlays,pending,inputs:record,reason_codes:hard?["emergency_override","between_fixes"]:["between_fixes",`base:${state}`,...alloc.binding_overlays,...(pending?[`upgrade_pending:${pending.candidate}:${pending.fixes}/${pending.need}`]:[])]};
+      floor:{active:floor>0,rung:floor||null,level_pct:alloc.floor_level_pct,closes:floor},capitulation,binding_overlays:hard?["emergency_override"]:alloc.binding_overlays,pending,inputs:record,reason_codes:hard?["emergency_override","between_fixes"]:["between_fixes",`base:${state}`,...alloc.binding_overlays,...(pending?[`upgrade_pending:${pending.candidate}:${pending.fixes}/${pending.need}`]:[])]};
     const decision=L3.buildLiveDecisionV3({generatedAt,v1Decision:{tactical,quality:{critical_coverage_ok:true},input_hash:"fixture"},view:line});
     assert.equal(decision.policy_id,L3.LIVE_SUITE_ID_V3);assert.equal(L3.reproduceDecisionV3(decision).ok,true,"фикстура набора v3 обязана воспроизводиться правилом набора");
     // Карточки, блоки и детекторы снимка — по методике v1: якорь восстановления по одному окну, баллы карточек.
@@ -559,16 +562,49 @@ for(const [re,why] of [
     const capOn=mk3({now,mvrv:7,deep:9,scores:allAdverse,events:[[900,"transition",45],[3.5,"defensive",40,["capitulation_floor"]]]});
     assert.equal(capOn.decision.target_pct,40);assert.deepEqual(capOn.decision.binding_overlays,["capitulation_floor"]);
     assert.equal(plain(V.overlayLines(capOn)[0]),"Пол капитуляции 40 %: на фиксе MVRV 7-й пц за 4 года и 9-й по всей истории (≤ 10 в обоих окнах)");
-    assert.deepEqual([V.triggersOf(capOn,now)[0].pct,plain(V.triggersOf(capOn,now)[0].text)],[5,`пол снимается на фиксе ${fixAt}, если MVRV выше 10-го пц — выше ${RP.cap} (сейчас 7-й пц за 4 года, 9-й по всей истории)`],"у условия снятия пола капитуляции стоит цена правила");
+    assert.deepEqual([V.triggersOf(capOn,now)[0].pct,plain(V.triggersOf(capOn,now)[0].text)],[5,`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц — выше ${RP.cap} (сейчас 7-й пц за 4 года, 9-й по всей истории)`],"у условия снятия пола капитуляции стоит цена правила и счёт фиксов");
     const capOld=mk3({now,form215:true,mvrv:7,deep:9,scores:allAdverse,events:[[900,"transition",45],[3.5,"defensive",40,["capitulation_floor"]]]});
-    assert.equal(plain(V.triggersOf(capOld,now)[0].text),`пол снимается на фиксе ${fixAt}, если MVRV выше 10-го пц в любом из окон (сейчас 7-й пц за 4 года, 9-й по всей истории)`,"снимок формы 2.15.0: условие снятия пола — перцентилем и окнами");
+    assert.equal(plain(V.triggersOf(capOld,now)[0].text),`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц в любом из окон (сейчас 7-й пц за 4 года, 9-й по всей истории)`,"снимок формы 2.15.0: условие снятия пола — перцентилем и окнами");
     // Ряд всей истории негоден — правило честно работает по одному окну, и экран второе окно не выдумывает.
     // (г) Уровни объявляют то же одно окно (single_window): цена правила равна цене окна четырёх лет и названа как порог.
     const single=mk3({now,mvrv:7,deep:null,scores:allAdverse,events:[[900,"transition",45],[3.5,"defensive",40,["capitulation_floor"]]]});
     assert.equal(single.decision.target_pct,40);assert.equal(plain(V.overlayLines(single)[0]),"Пол капитуляции 40 %: на фиксе MVRV 7-й пц (≤ 10)");
     assert.ok(!screen(single,now).some(x=>/в обоих окнах|по всей истории|в любом из окон|за 4 года/.test(x)),"при одном окне экран о двух окнах не говорит");
     assert.deepEqual([single.valuation_levels.deep,levelOf(single,"capitulation_floor").rule_price_usd,levelOf(single,"recovery_anchor").rule_price_usd],[{used:false,reason:"single_window"},63908,72381],"фикстура: при одном окне цена правила — цена окна четырёх лет");
-    assert.equal(plain(V.triggersOf(single,now)[0].text),`пол снимается на фиксе ${fixAt}, если MVRV выше 10-го пц — выше ${P4.cap} (сейчас 7-й пц)`);
+    assert.equal(plain(V.triggersOf(single,now)[0].text),`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц — выше ${P4.cap} (сейчас 7-й пц)`);
+    // 3.1а. Выпуск 2.16.0 (П3, П8). Снимок прежней ревизии (без decision.inputs.capitulation_floor) — прежнее условие снятия.
+    const capPrev=mk3({now,mvrv:7,deep:9,scores:allAdverse,events:[[900,"transition",45],[3.5,"defensive",40,["capitulation_floor"]]]});delete capPrev.decision.inputs.capitulation_floor;
+    assert.equal(plain(V.triggersOf(capPrev,now)[0].text),`пол снимается на фиксе ${fixAt}, если MVRV выше 10-го пц — выше ${RP.cap} (сейчас 7-й пц за 4 года, 9-й по всей истории)`,"запись прежней ревизии — правило прежней ревизии");
+    // Пол стоит, «дёшево» на последнем фиксе уже нет: счёт фиксов на экране, в строке пола и в условии снятия.
+    const capHold=mk3({now,mvrv:13,deep:12,capActive:true,capClear:1,scores:allAdverse,events:[[900,"transition",45],[27.5,"defensive",40,["capitulation_floor"]]]});
+    assert.deepEqual([capHold.decision.target_pct,capHold.decision.binding_overlays,capHold.decision.inputs.cheap,capHold.decision.inputs.capitulation_floor],[40,["capitulation_floor"],false,{active:true,clear_fixes:1,need:3}],"фикстура: пол держится без «дёшево»");
+    assert.equal(plain(V.triggersOf(capHold,now)[0].text),`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц — выше ${RP.cap} (уже 1 из 3) (сейчас 13-й пц за 4 года, 12-й по всей истории)`);
+    assert.equal(plain(V.overlayLines(capHold)[0]),"Пол капитуляции 40 %: на фиксе MVRV 13-й пц за 4 года и 12-й по всей истории — «дёшево» нет, пол держится · фиксов подряд без «дёшево»: 1 из 3","строка пола без «дёшево» не утверждает «≤ 10 в обоих окнах»");
+    // Закрытие уже выше цены правила: сколько фиксов осталось и на каком снимется, если так и останется.
+    const rp=levelOf(capHold,"capitulation_floor").rule_price_usd,capAbove=mk3({now,mvrv:13,deep:12,capActive:true,capClear:1,close:rp*1.04,scores:allAdverse,events:[[900,"transition",45],[27.5,"defensive",40,["capitulation_floor"]]]});
+    const closedDay=capAbove.live_inputs.closed_day.split("-").reverse().slice(0,2).join(".");
+    const left2=new Date(Date.parse(capAbove.regime_meta.strategic.next_fix_at)+864e5),pad2=x=>String(x).padStart(2,"0"),left2T=`${pad2(left2.getDate())}.${pad2(left2.getMonth()+1)} ${pad2(left2.getHours())}:${pad2(left2.getMinutes())}`;
+    assert.equal(plain(V.triggersOf(capAbove,now)[0].text),`пол снимается на третьем фиксе подряд с MVRV выше 10-го пц — выше ${RP.cap}: закрытие ${closedDay} выше — осталось 2 фикса, если так и останется — снимется на фиксе ${left2T}`);
+    // Пол ещё не включён, а закрытие дня уже ниже цены правила; MVRV на странице — за день раньше (как 05.12.2026).
+    const cardDay=new Date(now-2*DAY).toISOString(),belowCap=mk3({now,mvrv:12,deep:13,close:rp*0.94,scores:allAdverse,events:[[900,"transition",45],[100,"defensive",5]]});
+    belowCap.metrics.find(m=>m.id==="mvrv_cycle").observed_at=cardDay;
+    assert.equal(belowCap.decision.target_pct,5);
+    const bl=V.triggersOf(belowCap,now).filter(x=>/капитуляц/.test(x.text));
+    assert.deepEqual(bl.map(x=>[x.dir,x.pct,plain(x.text)]),[["up",40,`пол капитуляции: закрытие ${closedDay} — ≈ ${Math.round(rp*0.94/1e3)} тыс. $, ниже ${RP.cap} — включится на фиксе ${fixAt}, если Coin Metrics подтвердит MVRV за этот день`]],"закрытие за порогом: пол включится на ближайшем фиксе");
+    // MVRV за тот же день уже прочитан правилом — обещать нечего; закрытие выше порога — прежняя подсказка.
+    belowCap.metrics.find(m=>m.id==="mvrv_cycle").observed_at=new Date(Date.parse(belowCap.live_inputs.closed_day+"T00:00:00Z")).toISOString();
+    assert.ok(!V.triggersOf(belowCap,now).some(x=>/включится на фиксе .* если Coin Metrics/.test(x.text)));
+    const aboveCap=mk3({now,mvrv:12,deep:13,close:rp*1.06,scores:allAdverse,events:[[900,"transition",45],[100,"defensive",5]]});aboveCap.metrics.find(m=>m.id==="mvrv_cycle").observed_at=cardDay;
+    assert.ok(lines(V.triggersOf(aboveCap,now)).includes(`пол капитуляции: MVRV ≤ 10-го пц — ниже ${RP.cap} (сейчас 12-й пц за 4 года, 13-й по всей истории)`),"закрытие выше порога — прежняя подсказка с ценой правила");
+    assert.equal(V.closedBelowCap(capPrev),null,"без закрытия дня в live_inputs сравнивать нечего");
+    // П2: разброс площадок на одном снимке — «ждёт подтверждения»; цель прежняя, карточка — «наблюдение».
+    const wait=mk3({now,events:[[900,"deteriorating",20],[17*24,"transition",45]]});
+    wait.live_inputs.detectors.integrity=L3.liveIntegrityCardV3({state:"pending",by:null,streak:{since:new Date(now-5*60e3).toISOString(),snapshots:1}});
+    Object.assign(wait.detectors.find(d=>d.id==="integrity"),{state:"watch",pending:true,inputs:"peg 0.19% · spread 497 б.п. · ждёт подтверждения следующим снимком"});
+    assert.deepEqual([wait.decision.target_pct,V.triggersOf(wait,now)[0].pct,plain(V.triggersOf(wait,now)[0].text)],[45,0,"аварийный режим: разброс цен площадок выше порога — если сохранится на следующем снимке, цель 0 %"]);
+    const waitCard=V.detView(wait).find(d=>d.id==="integrity");
+    assert.deepEqual([waitCard.state,waitCard.pending,/ждёт подтверждения следующим снимком$/.test(plain(waitCard.inputs)),/вторым снимком подряд/.test(plain(waitCard.role)),/на втором снимке подряд/.test(plain(waitCard.logic))],["watch",true,true,true,true]);
+    assert.ok(!V.triggersOf(mk3({now,events:[[900,"deteriorating",20],[17*24,"transition",45]]}),now).some(x=>/разброс цен площадок выше порога/.test(x.text)),"без ожидания строки нет");
     assert.equal(plain(V.levelsText(single)).split(" · ").slice(2).join(" · "),`пол 40 % — ниже ${P4.cap} · якорь восстановления — ниже ${P4.rec} · гейт оценки — выше ≈ 119 тыс. $`,"одно окно: цена правила названа без слов об окнах");
     const singleHint=mk3({now,mvrv:12,deep:null,scores:allAdverse,events:[[900,"transition",45],[100,"defensive",5]]});
     assert.ok(lines(V.triggersOf(singleHint,now)).includes(`пол капитуляции: MVRV ≤ 10-го пц — ниже ${P4.cap} (сейчас 12-й пц)`),"одно окно: порог пола капитуляции — цена правила");
@@ -641,8 +677,8 @@ for(const [re,why] of [
     // Сроки на первом экране — по часам устройства; если они не московские, справка называет час фикса и по ним.
     const ownHour=fixAt.slice(-5);
     assert.ok(parts["Смена режима"].includes(ownHour==="09:00"?"(09:00 МСК)":`(09:00 МСК, по часам устройства — ${ownHour})`),"час фикса в справке сходится со сроками первого экрана");
-    assert.match(parts["Смена режима"],/^Среднесрочный режим, полы и цель решаются раз в сутки, на фиксе: первый снимок не раньше 06:00 UTC \(09:00 МСК(?:, по часам устройства — \d\d:\d\d)?\)\. Ухудшение принимается на этом фиксе, улучшение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт фиксов\. Между фиксами режим и цель не меняются; аварийный режим — сразу, на любом снимке\. Краткосрочный режим считается на каждом снимке: ухудшение — двумя снимками подряд \(сейчас между снимками ≈ 15 мин\), улучшение — после 48 ч без встречного снимка\.$/);
-    assert.match(parts["Полы"],/^Пол восстановления 40 \/ 60 \/ 80 % — по одному, двум и трём фиксам подряд .* снимается на фиксе, где детектор не подтверждён\. Пол капитуляции 40 %: MVRV не выше 10-го перцентиля\. «Дёшево» в обоих полах — только при согласии двух окон MVRV: четырёх лет и всей истории\. Потолка у цели нет\.$/);
+    assert.match(parts["Смена режима"],/^Среднесрочный режим, полы и цель решаются раз в сутки, на фиксе: первый снимок не раньше 06:00 UTC \(09:00 МСК(?:, по часам устройства — \d\d:\d\d)?\)\. Ухудшение принимается на этом фиксе, улучшение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт фиксов\. Между фиксами режим и цель не меняются; аварийный режим — на любом снимке: при депеге стейблкоина — сразу, при разбросе цен площадок — вторым снимком подряд\. Краткосрочный режим считается на каждом снимке: ухудшение — двумя снимками подряд \(сейчас между снимками ≈ 15 мин\), улучшение — после 48 ч без встречного снимка\.$/);
+    assert.match(parts["Полы"],/^Пол восстановления 40 \/ 60 \/ 80 % — по одному, двум и трём фиксам подряд .* снимается на фиксе, где детектор не подтверждён\. Пол капитуляции 40 %: MVRV не выше 10-го перцентиля; снимается на третьем фиксе подряд без «дёшево», пропущенные сутки начинают счёт заново\. «Дёшево» в обоих полах — только при согласии двух окон MVRV: четырёх лет и всей истории\. Потолка у цели нет\.$/);
     assert.match(parts["Детекторы"],/«Дистрибуция» — справочный детектор: на режим и цель не влияет\.$/);
     assert.deepEqual([V.policyFacts(base).name,plain(V.policyFacts(base).since)],["Правила v3","утверждены 20.11.2026"]);
     const ai=V.aiPolicy(base);

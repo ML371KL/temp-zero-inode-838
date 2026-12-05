@@ -40,19 +40,45 @@ const EMERGENCY="emergency",CHEAP_SCORE=1;
 // известным: его решения лежат в журнале, в опоре и в снимке, с которого стартует выпуск.
 export const LIVE_SUITE_ID_V3=POLICY_SUITE_V3.id;
 export const KNOWN_SUITE_HASHES=Object.freeze({[POLICY_SUITE_V1.id]:POLICY_SUITE_V1.contract_sha256,[POLICY_SUITE_V3.id]:POLICY_SUITE_V3.contract_sha256});
+// Хэши прежних ревизий боевого набора (выпуск 2.16.0: ревизия 1 от 20.11.2026). Решение такой ревизии
+// воспроизводится нынешним правилом доли, но боевым не считается: только стартовый снимок выпуска.
+export const SUPERSEDED_SUITE_HASHES_V3=Object.freeze((POLICY_SUITE_V3.superseded_revisions||[]).map(r=>r.contract_sha256));
+const supersededV3=d=>isObject(d)&&d.policy_id===POLICY_SUITE_V3.id&&SUPERSEDED_SUITE_HASHES_V3.includes(d.policy_hash);
 
 // Когда решение ПРЕЖНЕГО набора допустимо в проверяемом снимке. Боевой набор один — v3; снимок с
 // решением набора v1 законен только как стартовый: он лежит в репозитории и на витрине до первого
 // сбора новым кодом. strict — проверка, которая стартового снимка видеть не может: кандидат на
 // публикацию (REQUIRE_LIVE=1) и снимок, переживший окно выпуска. Общее правило для гейта публикации
 // и сторожа: разойдись они, сбор либо не стартовал бы после выпуска, либо пропускал бы откат.
+// Выпуск 2.16.0: так же — решение прежней ревизии набора v3 (тот же id, хэш из superseded_revisions).
 export function acceptsSupersededSuiteV3(decision,{strict=false}={}){
-  return strict!==true&&isObject(decision)&&decision.policy_id===POLICY_SUITE_V1.id;
+  return strict!==true&&isObject(decision)&&(decision.policy_id===POLICY_SUITE_V1.id||supersededV3(decision));
+}
+// Опубликованные метаданные прежних ревизий набора (поля policy и policy_suite снимка) — по хэшу контракта.
+// Стартовый снимок выпуска несёт их; гейт публикации сверяет их так же строго, как метаданные боевой ревизии.
+export const SUPERSEDED_PUBLISHED_V3=Object.freeze({
+  "8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab":Object.freeze({
+    policy:Object.freeze({id:"btc-decision-suite-v3-candidate",version:1,revision:2,revised:"2026-11-09",status:"live",created:"2026-10-10",base_suite:"btc-decision-suite-v1",live_suite:"btc-decision-suite-v3",live_approved_at:"2026-11-20"}),
+    policy_suite:Object.freeze({id:"btc-decision-suite-v3",version:3,status:"live",approved_at:"2026-11-20",historical_recalibration:"disabled",supersedes:"btc-decision-suite-v1",decision_engine_id:"btc-decision-suite-v3-candidate",decision_engine_revision:2,engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",model_policy_id:"btc-model-policy-v1",execution_policy_id:"btc-execution-policy-v1",contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab"}),
+  }),
+});
+// Что обязан нести снимок с решением прежней ревизии v3: {suite:{id,contract_sha256}, policy, policy_suite}; null — не она.
+export function supersededMetadataV3(decision){
+  if(!supersededV3(decision))return null;
+  const published=SUPERSEDED_PUBLISHED_V3[decision.policy_hash];
+  return published?{suite:{id:POLICY_SUITE_V3.id,contract_sha256:decision.policy_hash},policy:published.policy,policy_suite:published.policy_suite}:null;
+}
+// Хэш контракта, которым обязан быть подписан принятый прежний снимок: набора v1 или прежней ревизии v3.
+export function supersededSuiteHashV3(decision){
+  return !isObject(decision)?null:decision.policy_id===POLICY_SUITE_V1.id?POLICY_SUITE_V1.contract_sha256:supersededV3(decision)?decision.policy_hash:null;
 }
 
 // «Дёшево» движок решает сам (согласие двух окон MVRV) и записывает баллом оценки: +1 ставится
 // только при cheap. Перцентили в записи округлены, поэтому признак берётся из балла, а не из них.
 const cheapOf=record=>isObject(record)?record.families?.valuation?.v3===CHEAP_SCORE:null;
+// Пол капитуляции стоит ли (ревизия 3: держится до третьего фикса подряд без «дёшево»). Запись прежней
+// ревизии поля не знает — там пол стоял ровно тогда, когда фикс был «дёшево».
+const capitulationActive=inputs=>isObject(inputs?.capitulation_floor)?inputs.capitulation_floor.active===true:inputs?.cheap===true;
 
 function regimeTargets(floorCloses,cheap){
   const out={[EMERGENCY]:POLICY_V1.ladder.emergency};
@@ -68,19 +94,24 @@ function regimeTargets(floorCloses,cheap){
  * Цели нет (движок не ответил, фикс без данных, до первого режима v1) — решение на паузе: витрина
  * цель не показывает, монитор держит прежнюю долю.
  */
-export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null}={}){
+// integrity — результат integrityConfirmStepV3 этого прогона (ревизия 3): его счёт снимков с разбросом
+// площадок переносится в записи решения к следующему прогону; null — сборщик его не посчитал.
+export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null,integrity=null}={}){
   const v=isObject(view)?view:null,policyHash=POLICY_SUITE_V3.contract_sha256;
   const state=str(v?.state),hard=state===EMERGENCY,known=hard||LIVE_REGIMES_V3.includes(state);
   const target=num(v?.target_pct),actionable=known&&target!==null&&target>=0&&target<=100;
   const strategic=known?state:"insufficient",tactical=v1Decision?.tactical??null;
   const record=isObject(v?.inputs)?v.inputs:null,floorCloses=Number.isInteger(v?.floor?.closes)&&v.floor.closes>=0?v.floor.closes:0,cheap=cheapOf(record);
+  const cap=isObject(v?.capitulation)?{active:v.capitulation.active===true,clear_fixes:Number.isInteger(v.capitulation.clear_fixes)?v.capitulation.clear_fixes:0,need:num(v.capitulation.need)}:null;
+  const streak=isObject(integrity?.streak)&&typeof integrity.streak.since==="string"&&Number.isInteger(integrity.streak.snapshots)?{since:integrity.streak.since,snapshots:integrity.streak.snapshots}:null;
+  const integrityOut=isObject(integrity)&&typeof integrity.state==="string"?{state:integrity.state,by:str(integrity.by),streak}:null;
   const overlays=hard?["emergency_override"]:Array.isArray(v?.binding_overlays)?v.binding_overlays.filter(x=>typeof x==="string"):[];
   const codes=(Array.isArray(v?.reason_codes)?v.reason_codes.filter(x=>typeof x==="string"):[]).slice(0,24);
   if(!actionable)codes.unshift(!v?(engineError?"live_engine_failed":"live_engine_not_run"):!known?"waiting_first_regime":"no_target_on_fix");
   const status=actionable?"actionable":"paused";
   const base=!actionable?null:hard?POLICY_V1.ladder.emergency:num(v.base_target_pct);
   const inputs={
-    strategic,candidate:str(v?.candidate),floor_closes:floorCloses,cheap,
+    strategic,candidate:str(v?.candidate),floor_closes:floorCloses,cheap,capitulation_floor:cap,integrity:integrityOut,
     // Воспроизводимо правилом набора всё, что решено на фиксе. До первого фикса линия держит цель,
     // унаследованную при рождении, — её правило набора не выводит.
     reproducible:actionable&&!hard&&record!==null,
@@ -102,7 +133,7 @@ export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineErro
   const decision={
     schema:1,decided_at:generatedAt,policy_id:POLICY_SUITE_V3.id,policy_hash:policyHash,input_hash:inputHash,state_hash:stateHash,
     status,strategic,tactical,base_target_pct:base,target_pct:targetOut,
-    regime_targets_pct:regimeTargets(floorCloses,cheap),binding_overlays:actionable?overlays:[],reason_codes:[...new Set(codes)],inputs,quality,
+    regime_targets_pct:regimeTargets(floorCloses,cap?cap.active:cheap),binding_overlays:actionable?overlays:[],reason_codes:[...new Set(codes)],inputs,quality,
   };
   decision.decision_hash=sha256(decision);
   return decision;
@@ -113,7 +144,7 @@ export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineErro
 export function reproduceDecisionV3(decision){
   const d=isObject(decision)?decision:null;
   if(!d)return{ok:false,suite:null,reason:"decision_missing"};
-  if(KNOWN_SUITE_HASHES[d.policy_id]===undefined||KNOWN_SUITE_HASHES[d.policy_id]!==d.policy_hash)return{ok:false,suite:d.policy_id??null,reason:"unknown_suite_or_hash"};
+  if((KNOWN_SUITE_HASHES[d.policy_id]===undefined||KNOWN_SUITE_HASHES[d.policy_id]!==d.policy_hash)&&!supersededV3(d))return{ok:false,suite:d.policy_id??null,reason:"unknown_suite_or_hash"};
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   if(d.policy_id===POLICY_SUITE_V1.id){
     const r=allocationDecisionV1({strategic:d.inputs?.strategic,recoveryState:d.inputs?.recovery_state,macroShockState:d.inputs?.macro_shock_state,mvrvPercentile:d.inputs?.mvrv_percentile});
@@ -121,11 +152,14 @@ export function reproduceDecisionV3(decision){
   }
   if(d.status==="paused")return{ok:d.target_pct===null&&d.base_target_pct===null&&same(d.binding_overlays,[]),suite:d.policy_id,reason:"paused"};
   if(d.status!=="actionable")return{ok:false,suite:d.policy_id,reason:"unknown_status"};
-  if(d.strategic===EMERGENCY)return{ok:d.target_pct===POLICY_V1.ladder.emergency&&d.base_target_pct===POLICY_V1.ladder.emergency&&same(d.binding_overlays,["emergency_override"]),suite:d.policy_id,reason:"emergency"};
+  // Ревизия 3: «ждёт подтверждения» и аварийный режим взаимоисключающи — запись, где они встретились, неверна.
+  const integrityState=d.inputs?.integrity?.state;
+  if(d.strategic===EMERGENCY)return{ok:integrityState!=="pending"&&d.target_pct===POLICY_V1.ladder.emergency&&d.base_target_pct===POLICY_V1.ladder.emergency&&same(d.binding_overlays,["emergency_override"]),suite:d.policy_id,reason:"emergency"};
+  if(integrityState==="fired")return{ok:false,suite:d.policy_id,reason:"integrity_fired_without_emergency"};
   if(!LIVE_REGIMES_V3.includes(d.strategic)||d.inputs?.strategic!==d.strategic)return{ok:false,suite:d.policy_id,reason:"regime_mismatch"};
   if(d.inputs.reproducible!==true)return{ok:isNum(d.target_pct)&&d.target_pct>=0&&d.target_pct<=100&&d.base_target_pct===POLICY_V3_CANDIDATE.ladder[d.strategic],suite:d.policy_id,reason:"inherited_before_first_fix"};
-  const r=allocationDecisionV3({strategic:d.inputs.strategic,floorCloses:d.inputs.floor_closes,cheap:d.inputs.cheap===true});
-  const targets=regimeTargets(d.inputs.floor_closes,d.inputs.cheap);
+  const capOn=capitulationActive(d.inputs),r=allocationDecisionV3({strategic:d.inputs.strategic,floorCloses:d.inputs.floor_closes,cheap:capOn});
+  const targets=regimeTargets(d.inputs.floor_closes,capOn);
   return{ok:same([r.base_target_pct,r.target_pct,r.binding_overlays],[d.base_target_pct,d.target_pct,d.binding_overlays])&&same(targets,d.regime_targets_pct),suite:d.policy_id,reason:"v3_allocation"};
 }
 
@@ -244,19 +278,36 @@ export function liveDetectorCardsV3(calc){
   };
 }
 
+// КАРТОЧКА «ЦЕЛОСТНОСТИ РЫНКА» ПО БОЕВОМУ ПРАВИЛУ (выпуск 2.16.0, ревизия 3). Карточка detectors[] пишется
+// запертой секцией v1: на первом снимке с разбросом площадок там «сработал», а боевое правило ждёт второго.
+// Сборщик публикует detectors[] с этой карточкой, а витрина и бот читают её отсюда.
+const INTEGRITY_LOGIC="Аварийный режим: депег крупного стейблкоина (≥ 10 % либо ≥ 5 % или двойной от 1 % с подтверждением рынком) — сразу; разброс цен площадок (≥ 300 б.п. в одной группе котирования или ≥ 100 б.п. в обеих) — на втором снимке подряд, не раньше чем через 10 минут после первого. Выход — первый снимок без условия.";
+export function liveIntegrityCardV3(integrity){
+  if(!isObject(integrity)||typeof integrity.state!=="string")return null;
+  const pending=integrity.state==="pending",state=pending?"watch":["calm","watch","fired"].includes(integrity.state)?integrity.state:null;
+  if(!state)return null;
+  const note=pending?"разброс цен площадок выше порога — ждёт подтверждения следующим снимком; решение не меняется"
+    :integrity.state==="fired"?(integrity.by==="depeg"?"депег крупного стейблкоина — аварийный режим сразу":"разброс цен площадок подтверждён вторым снимком подряд — аварийный режим")
+    :null;
+  return{state,pending,by:str(integrity.by),...(note?{note}:{}),...(isObject(integrity.streak)?{since:str(integrity.streak.since),snapshots:num(integrity.streak.snapshots)}:{}),logic:INTEGRITY_LOGIC};
+}
+
 // То, что боевое правило читает на ЭТОМ прогоне (решает оно на фиксе): баллы всех семей как их видит
 // движок, блоки, полосы, кандидат, детекторы, оба перцентиля MVRV. Карточки снимка показывают баллы
 // методики v1; для четырёх семей (сеть, биржи, оценка, тренд) движок считает свои — витрина и
 // уведомления берут их отсюда.
-export function liveInputsV3(calc,at){
+export function liveInputsV3(calc,at,{integrity=null}={}){
   const snapshot=fixSnapshotV3(calc,null);
   if(!snapshot)return null;
+  const cards=liveDetectorCardsV3(calc),integrityCard=liveIntegrityCardV3(integrity);
   const{floor_closes,recovery_state,...rest}=snapshot;
   return{
     at:str(at),...rest,bands:Object.fromEntries(Object.entries(snapshot.blocks).map(([k,v])=>[k,BAND(v)])),candidate:str(calc.candidate),
     recovery:{state:recovery_state,anchor:calc.recovery?.anchor===true,supports:num(calc.recovery?.supports)},
     deep_window_used:calc.record?.deep_window_used===true,closed_day:str(calc.record?.observed?.closed_day),
-    detectors:liveDetectorCardsV3(calc),
+    // Закрытие этого дня (выпуск 2.16.0): витрина сравнивает его с ценой правила пола капитуляции.
+    closed_close:num(calc.record?.families?.trend?.close),
+    detectors:cards&&integrityCard?{...cards,integrity:integrityCard}:cards,
   };
 }
 

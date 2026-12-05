@@ -3,7 +3,7 @@ import { allocationDecisionV1, policyMetadataV1 } from "../docs/policy-v1.mjs";
 import { policySuiteMetadataV1, POLICY_SUITE_V1 } from "../docs/policy-suite-v1.mjs";
 import { POLICY_SUITE_V3, policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { monitorRetentionLimitsV1, policySuiteDigestV1, sha256 } from "./forward-monitor-v1.mjs";
-import { acceptsSupersededSuiteV3, liveAllocationMetadataV3, policySuiteDigestV3, reproduceDecisionV3 } from "./live-decision-v3.mjs";
+import { acceptsSupersededSuiteV3, liveAllocationMetadataV3, policySuiteDigestV3, reproduceDecisionV3, supersededMetadataV3 } from "./live-decision-v3.mjs";
 import { PUBLIC_SNAPSHOT_MAX_BYTES, optionalSnapshotProblemsV1, optionalSnapshotBytesV1, publicSnapshotAtLimitsV1, publicSnapshotAtLimitsWarningV1 } from "./public-snapshot-contract.mjs";
 
 const path=process.env.OUT||"docs/snapshot.json";
@@ -39,10 +39,13 @@ const allowedSourceStates=new Set(["ok","partial","stale","fail","mock"]);
 // это снимок, с которого выпуск стартует, — он лежит в репозитории до первого сбора новым кодом, а
 // эта проверка идёт ПЕРЕД сбором. Отвергни она его, сбор не начался бы вовсе, и снимок набора v3
 // не появился бы никогда. Кандидат на публикацию (REQUIRE_LIVE=1) обязан нести решение набора v3.
+// Выпуск 2.16.0: так же — снимок с решением прежней ревизии набора v3 (тот же id, хэш из superseded_revisions);
+// его метаданные сверяются с опубликованными той ревизией (SUPERSEDED_PUBLISHED_V3).
 const supersededSuite=acceptsSupersededSuiteV3(s.decision,{strict:process.env.REQUIRE_LIVE==="1"});
-const liveSuite=supersededSuite?POLICY_SUITE_V1:POLICY_SUITE_V3;
-const expectedPolicy=supersededSuite?policyMetadataV1():liveAllocationMetadataV3();
-const expectedSuite=supersededSuite?policySuiteMetadataV1():policySuiteMetadataV3();
+const supersededRevision=supersededSuite?supersededMetadataV3(s.decision):null;
+const liveSuite=supersededRevision?supersededRevision.suite:supersededSuite?POLICY_SUITE_V1:POLICY_SUITE_V3;
+const expectedPolicy=supersededRevision?supersededRevision.policy:supersededSuite?policyMetadataV1():liveAllocationMetadataV3();
+const expectedSuite=supersededRevision?supersededRevision.policy_suite:supersededSuite?policySuiteMetadataV1():policySuiteMetadataV3();
 // ВНИМАНИЕ: пороги обязаны совпадать с FRED_SERIES[*].ttl в коллекторе — unit-test это проверяет.
 // Рассинхрон не «мягкая» ошибка: коллектор примет наблюдение, self-test под REQUIRE_LIVE отвергнет
 // кандидата, и сайт замрёт на прошлом снимке до конца недели.
@@ -56,6 +59,8 @@ const sourceMaxAgeH={
   tga_daily:24*6,sth_onchain:24*5,gold:24*5,
   // Вся история MVRV для теневого кандидата v3: ряд дневной, обновляется раз в сутки.
   mvrv_deep:24*5,
+  // Закрытия Bitstamp и Kraken для сверки дневных свечей Coinbase (выпуск 2.16.0); отказ решение не деградирует.
+  candle_refs:24*5,
 };
 
 if(s.schema!==3)fail.push("schema must be 3");
@@ -66,7 +71,7 @@ if(s.policy===undefined){
 }else if(JSON.stringify(s.policy)!==JSON.stringify(expectedPolicy))fail.push(`snapshot policy mismatch:${JSON.stringify(s.policy)}`);
 if(JSON.stringify(s.policy_suite)!==JSON.stringify(expectedSuite))fail.push(`snapshot policy suite mismatch:${JSON.stringify(s.policy_suite)}`);
 if(POLICY_SUITE_V1.contract_sha256!==policySuiteDigestV1()||POLICY_SUITE_V3.contract_sha256!==policySuiteDigestV3())fail.push("local policy suite digest mismatch");
-if(supersededSuite)warn.push("snapshot carries a decision of the superseded suite v1; the next collection installs suite v3");
+if(supersededSuite)warn.push(supersededRevision?"snapshot carries a decision of the superseded revision of suite v3 ("+s.decision.policy_hash.slice(0,12)+"); the next collection installs revision "+POLICY_SUITE_V3.revision:"snapshot carries a decision of the superseded suite v1; the next collection installs suite v3");
 if(!s.decision||s.decision.policy_id!==liveSuite.id||s.decision.policy_hash!==liveSuite.contract_sha256)fail.push("server decision/policy hash missing or mismatched");
 else{
   const copy={...s.decision};delete copy.decision_hash;

@@ -354,7 +354,9 @@ function overlayAll(S){
   // Пол капитуляции принят на фиксе: печатаются перцентили фикса (decision.inputs), а не текущие. Без них
   // (цель унаследована до первого фикса) строка называет только сам пол.
   if(b.includes("capitulation_floor")){const I=D.inputs||{},two=fin(I.mvrv_percentile_deep)&&I.deep_window_used!==false;
-    out.push(`Пол капитуляции ${pc(CAP)}${!fin(I.mvrv_percentile)?"":`: на фиксе MVRV ${pr(I.mvrv_percentile)}-й пц${two?` за 4${NB}года и ${pr(I.mvrv_percentile_deep)}-й по всей истории (≤ ${VAL.cheap_max_percentile} в обоих окнах)`:` (≤ ${VAL.cheap_max_percentile})`}`}`);}
+    // Ревизия 2 набора: пол держится и на фиксах без «дёшево» — тогда перцентили фикса выше порога, и строка так и говорит.
+    const c=capState(S),held=!!(c&&c.clear_fixes);
+    out.push(`Пол капитуляции ${pc(CAP)}${!fin(I.mvrv_percentile)?"":`: на фиксе MVRV ${pr(I.mvrv_percentile)}-й пц${two?` за 4${NB}года и ${pr(I.mvrv_percentile_deep)}-й по всей истории`:""}${held?` — «дёшево» нет, пол держится`:two?` (≤ ${VAL.cheap_max_percentile} в обоих окнах)`:` (≤ ${VAL.cheap_max_percentile})`}`}${held?` · фиксов подряд без «дёшево»: ${c.clear_fixes} из ${c.need}`:""}`);}
   return out;
 }
 
@@ -427,11 +429,13 @@ function triggersV3(S,w){
   const D=S.decision||{},target=D.target_pct,base=D.base_target_pct,b=arr(D.binding_overlays),reg=S.regime?.strategic,T=D.regime_targets_pct||{},meta=S.regime_meta?.strategic||{},F=factsOf(S),fl=floorOf(S),first=[],hint=[];
   const FX=fixOf(S),fixAt=FX.when,onFix=FX.on,twice="на втором фиксе подряд",known=x=>Object.hasOwn(SHORT,x)&&x!=="emergency";
   if(reg==="emergency")return[{dir:"",text:`выход: первый прогон без нарушения целостности возвращает прежний режим; выше него — ${twice}`}];
+  // Разброс цен площадок выше порога аварии на одном снимке: правило ждёт второго (выпуск 2.16.0).
+  if(integrityOf(S)?.pending)first.push({dir:"dn",pct:V3.ladder.emergency,text:"аварийный режим: разброс цен площадок выше порога — если сохранится на следующем снимке, цель "+pc(V3.ladder.emergency)});
   const REC=VAL.recovery_anchor_below_percentile,CH=VAL.cheap_max_percentile,any=F.two?" в любом из окон":"",both=F.two?" в обоих окнах":"",live=F.rec==="good"&&F.shock!=="fired",capPx=rulePx(S,"capitulation_floor"),at=(k,win)=>{const px=rulePx(S,k);return px?` — выше ${kusd(px)}`:win};
   // Связывающий пол: первым стоит его снятие. Пол восстановления снимается на фиксе, где детектор не подтверждён.
   if(b.includes("recovery_floor")&&fin(base)){const after=Math.max(base,F.cheap?CAP:0);
     if(after<target)first.push({dir:"dn",pct:after,more:true,text:`пол снимается ${onFix}, если восстановление не подтверждено: подтверждений меньше двух (сейчас ${F.hits} из 3), MVRV ≥ ${REC}-го пц${at("recovery_anchor",any)} (сейчас ${mvTxt(F)}) или макрошок`})}
-  else if(b.includes("capitulation_floor")&&fin(base))first.push({dir:"dn",pct:base,text:`пол снимается ${onFix}, если MVRV выше ${CH}-го пц${at("capitulation_floor",any)} (сейчас ${mvTxt(F)})`});
+  else if(b.includes("capitulation_floor")&&fin(base))first.push({dir:"dn",pct:base,text:capExitText(S,F,at("capitulation_floor",any))});
   let up=null,dn=null;
   // Следующая ступень пола: детектор подтверждён и на этом прогоне. Повышение режима до цели не выше этой ступени
   // отдельной строкой не обещается: на том же фиксе цель задаст пол.
@@ -454,9 +458,37 @@ function triggersV3(S,w){
   if(!fl.rung&&F.anchor&&F.shock!=="fired"&&k>=0)hint.push({dir:"up",pct:FL[k],text:live?`пол восстановления: детектор подтверждён (${F.hits} из 3) — ${k?`ступень ${k+1} из ${FL.length}, ${k+1}${NB}${plural(k+1,"фикс","фикса","фиксов")} подряд`:`первая ступень ${onFix}`}`:`пол восстановления: MVRV уже ниже ${REC}-го пц${both}, нужно два неотрицательных балла из трёх (сейчас ${F.hits}) · ступени ${FL.join(" / ")} по фиксам подряд`});
   // Пол капитуляции: «дёшево» — только при согласии обоих окон; одно окно четырёх лет пол не включает. Порог —
   // ценой правила; без неё при двух окнах условие названо перцентилем в обоих окнах.
-  if(!b.includes("capitulation_floor")&&target<CAP&&fin(F.p)&&F.p<REC)hint.push({dir:"up",pct:CAP,text:F.cheap?`пол капитуляции: MVRV ≤ ${CH}-го пц${both} (${mvTxt(F)}) — включится ${onFix}`:F.two&&!capPx?`пол капитуляции: нужен MVRV ≤ ${CH}-го пц в обоих окнах — сейчас ${mvTxt(F)}`:`пол капитуляции: MVRV ≤ ${CH}-го пц${capPx?` — ниже ${kusd(capPx)}`:""} (сейчас ${mvTxt(F)})`});
+  // Закрытие дня уже ниже цены правила, а MVRV на странице — за день раньше: пол включится на фиксе (выпуск 2.16.0).
+  const below=!b.includes("capitulation_floor")&&target<CAP&&!F.cheap?closedBelowCap(S):null;
+  if(below)hint.push({dir:"up",pct:CAP,text:`пол капитуляции: закрытие ${below.day} — ${kusd(below.close)}, ниже ${kusd(below.px)} — включится ${onFix}, если Coin Metrics подтвердит MVRV за этот день`});
+  else if(!b.includes("capitulation_floor")&&target<CAP&&fin(F.p)&&F.p<REC)hint.push({dir:"up",pct:CAP,text:F.cheap?`пол капитуляции: MVRV ≤ ${CH}-го пц${both} (${mvTxt(F)}) — включится ${onFix}`:F.two&&!capPx?`пол капитуляции: нужен MVRV ≤ ${CH}-го пц в обоих окнах — сейчас ${mvTxt(F)}`:`пол капитуляции: MVRV ≤ ${CH}-го пц${capPx?` — ниже ${kusd(capPx)}`:""} (сейчас ${mvTxt(F)})`});
   const out=[...first,...(step?[step]:[]),...(up?[up]:[]),...hint,...(dn?[dn]:[])];
-  return out.length?out:[{dir:"dn",pct:V3.ladder.emergency,text:"аварийный режим: нарушение целостности рынка — сразу, на любом прогоне"}];
+  return out.length?out:[{dir:"dn",pct:V3.ladder.emergency,text:"аварийный режим: депег стейблкоина — сразу, разброс цен площадок — вторым снимком подряд"}];
+}
+// АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (выпуск 2.16.0): карточка целостности из live_inputs — «ждёт подтверждения», когда
+// разброс цен площадок выше порога пока на одном снимке.
+const integrityOf=S=>{const c=liveIn(S)?.detectors?.integrity;return c&&typeof c==="object"?c:null};
+// ПОЛ КАПИТУЛЯЦИИ С ВЫХОДОМ ПО ФИКСАМ (ревизия 2 набора): снимается на третьем фиксе подряд без «дёшево». Счёт —
+// decision.inputs.capitulation_floor; без него (снимок прежней ревизии) — как было: снимается на ближайшем фиксе.
+const capState=S=>{const c=S.decision?.inputs?.capitulation_floor;return c&&typeof c==="object"&&c.active===true&&Number.isInteger(c.clear_fixes)&&Number.isInteger(c.need)&&c.need>0?c:null};
+const ORD_F=["первом","втором","третьем","четвёртом","пятом"];
+// Последнее закрытое закрытие (live_inputs.closed_close за closed_day) против цены правила пола.
+function closedBelowCap(S){
+  const L=liveIn(S),px=rulePx(S,"capitulation_floor"),close=L?.closed_close,day=L?.closed_day,mv=met(S,"mvrv_cycle").observed_at;
+  if(!fin(px)||!fin(close)||typeof day!=="string"||!(close<px))return null;
+  // MVRV на странице за тот же закрытый день — правило его уже прочитало: обещать включение нечего.
+  if(typeof mv==="string"&&mv.slice(0,10)>=day)return null;
+  return{day:dmU(Date.parse(day+"T00:00:00Z")),close,px};
+}
+function capExitText(S,F,price){
+  const CH=VAL.cheap_max_percentile,FX=fixOf(S),c=capState(S);
+  if(!c)return`пол снимается ${FX.on}, если MVRV выше ${CH}-го пц${price} (сейчас ${mvTxt(F)})`;
+  const head=`пол снимается на ${ORD_F[c.need-1]||c.need+"-м"} фиксе подряд с MVRV выше ${CH}-го пц${price}`,left=c.need-c.clear_fixes;
+  // Закрытие уже выше порога: если так и останется, ближайшие фиксы — без «дёшево»; называется последний.
+  const L=liveIn(S),px=rulePx(S,"capitulation_floor"),above=fin(px)&&fin(L?.closed_close)&&L.closed_close>px;
+  const lastAt=FX.at?dmt(Date.parse(FX.at)+(left-1)*864e5):null;
+  if(above)return`${head}: закрытие ${dmU(Date.parse(L.closed_day+"T00:00:00Z"))} выше — осталось ${left}${NB}${plural(left,"фикс","фикса","фиксов")}${lastAt?`, если так и останется — снимется на фиксе ${lastAt}`:""}`;
+  return`${head}${c.clear_fixes?` (уже ${c.clear_fixes} из ${c.need})`:""} (сейчас ${mvTxt(F)})`;
 }
 // ЧТО ИЗМЕНИТ ЦЕЛЬ. При связывающем поле первым стоит его снятие: во всех трёх эпизодах пола 80 % экран
 // называл нижним триггером только аварийный режим, а цель уходила на 45 → 5 и на 20 одним снимком.
@@ -659,7 +691,7 @@ function detRole(id,old){
   const CAPS="не даёт среднесрочному режиму быть лучше «ухудшается»",TACT="задаёт краткосрочный вердикт";
   return({macro_shock:old?CAPS:`${CAPS} и запрещает пол восстановления`,distribution:old?CAPS:"справочный: на режим и цель не влияет",
     recovery:`поднимает «защитный» и «ухудшается» до «переходного» и включает пол ${old?pc(OV.recovery_floor_pct):`${FL.join(" / ")}${NB}% — по числу фиксов подряд`}`,
-    integrity:`аварийный режим, цель ${pc(V3.ladder.emergency)}; срабатывает и при отклонении USDT и USDC от 1 % с разбросом цен от 50 б.п.`,short_squeeze:TACT,leverage:TACT,demand_break:TACT})[id]||"справочный";
+    integrity:old?`аварийный режим, цель ${pc(V3.ladder.emergency)}; срабатывает и при отклонении USDT и USDC от 1 % с разбросом цен от 50 б.п.`:`аварийный режим, цель ${pc(V3.ladder.emergency)}: депег — сразу (и при отклонении USDT и USDC от 1 % с разбросом цен от 50 б.п.), разброс цен площадок — вторым снимком подряд`,short_squeeze:TACT,leverage:TACT,demand_break:TACT})[id]||"справочный";
 }
 function detView(S){
   const L=liveIn(S),old=legacy(S),C=L?.detectors&&typeof L.detectors==="object"?L.detectors:null,str=x=>typeof x==="string"?x:"";
@@ -671,7 +703,7 @@ function detView(S){
     const ins=DET_IN[id]||[],have=ins.filter(x=>met(S,x).score!=null).length;
     // Строку входов «Дистрибуции» правило не переписывает: при карточке правила она прежняя, без карточки её нет.
     const inputs=!ruled?raw.inputs:id==="recovery"?str(c?.inputs):c?raw.inputs:"";
-    return{id,name:raw.name,state,positive:POS_DET.includes(id),reference:!old&&(id==="distribution"||c?.reference===true),inputs:`${inputs??""}${have<ins.length?` · данные есть по ${have} из ${ins.length}`:""}`,logic:ruled?str(c?.logic):raw.logic,role:detRole(id,old)};
+    return{id,name:raw.name,state,positive:POS_DET.includes(id),reference:!old&&(id==="distribution"||c?.reference===true),inputs:`${inputs??""}${have<ins.length?` · данные есть по ${have} из ${ins.length}`:""}`,logic:ruled?str(c?.logic):id==="integrity"&&str(c?.logic)?c.logic:raw.logic,role:detRole(id,old),...(id==="integrity"&&c?.pending===true?{pending:true}:{})};
   });
 }
 // Тревожные детекторы: положительные (восстановление, сквиз) и справочные в счёт не идут.
@@ -693,9 +725,9 @@ function methodParts(S){
   out.push(["Полосы блоков",`Балл блока ${num(RB.adverse_max)} и ниже — неблагоприятная полоса, ${sgn(RB.supportive_min)} и выше — благоприятная. Два неблагоприятных блока — «защитный» режим; неблагоприятный Спрос — «ухудшается»; только Макро или только Цикл — «переходный»; благоприятные Спрос и Цикл либо Спрос и Макро — «конструктивный»; благоприятные Макро и Цикл при нейтральном Спросе — «спрос не подтв.». Полушаг — 0,5 балла одной семьи; пункты семей в сумме дают балл блока.`],
     ["Баллы правила",`Сеть, биржи, оценку и тренд правило считает само: хешрейт — по 30-дневным средним, биржи — по остатку, оценка — по двум окнам MVRV, тренд — по закрытому дню.${legacy(S)?"":" На карточках эти четыре балла — по прежней методике; полосы и расчёт на первом экране — по баллам правила."}`],
     ["Гейт оценки",`Без MVRV и при MVRV от ${gatePct(S)}-го перцентиля режим не выше «переходного».`],
-    ["Смена режима",`Среднесрочный режим, полы и цель решаются раз в сутки, на фиксе: первый снимок не раньше ${p2(h)}:00 UTC (${msk} МСК${local}). Ухудшение принимается на этом фиксе, улучшение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт фиксов. Между фиксами режим и цель не меняются; аварийный режим — сразу, на любом снимке. Краткосрочный режим считается на каждом снимке: ухудшение — двумя снимками подряд${tact?` (сейчас между снимками ≈ ${tact} мин)`:""}, улучшение — после ${HY.risk_on_hold_hours} ч без встречного снимка.`],
-    ["Полы",`Пол восстановления ${FL.join(" / ")}${NB}% — по одному, двум и трём фиксам подряд с подтверждённым детектором «восстановление»: MVRV ниже ${REC}-го перцентиля и два неотрицательных балла из трёх (тренд, ETF, биржевое предложение). Не действует при макрошоке; снимается на фиксе, где детектор не подтверждён. Пол капитуляции ${pc(CAP)}: MVRV не выше ${CH}-го перцентиля. «Дёшево» в обоих полах — только при согласии двух окон MVRV: четырёх лет и всей истории. Потолка у цели нет.`],
-    ["Детекторы","Макрошок не даёт режиму быть лучше «ухудшается» и запрещает пол восстановления; восстановление поднимает «защитный» и «ухудшается» до «переходного» и включает пол; нарушение целостности рынка включает аварийный режим. Слом спроса, плечо и сквиз задают краткосрочный вердикт. «Дистрибуция» — справочный детектор: на режим и цель не влияет."]);
+    ["Смена режима",`Среднесрочный режим, полы и цель решаются раз в сутки, на фиксе: первый снимок не раньше ${p2(h)}:00 UTC (${msk} МСК${local}). Ухудшение принимается на этом фиксе, улучшение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт фиксов. Между фиксами режим и цель не меняются; аварийный режим — на любом снимке: при депеге стейблкоина — сразу, при разбросе цен площадок — вторым снимком подряд. Краткосрочный режим считается на каждом снимке: ухудшение — двумя снимками подряд${tact?` (сейчас между снимками ≈ ${tact} мин)`:""}, улучшение — после ${HY.risk_on_hold_hours} ч без встречного снимка.`],
+    ["Полы",`Пол восстановления ${FL.join(" / ")}${NB}% — по одному, двум и трём фиксам подряд с подтверждённым детектором «восстановление»: MVRV ниже ${REC}-го перцентиля и два неотрицательных балла из трёх (тренд, ETF, биржевое предложение). Не действует при макрошоке; снимается на фиксе, где детектор не подтверждён. Пол капитуляции ${pc(CAP)}: MVRV не выше ${CH}-го перцентиля; снимается на третьем фиксе подряд без «дёшево», пропущенные сутки начинают счёт заново. «Дёшево» в обоих полах — только при согласии двух окон MVRV: четырёх лет и всей истории. Потолка у цели нет.`],
+    ["Детекторы","Макрошок не даёт режиму быть лучше «ухудшается» и запрещает пол восстановления; восстановление поднимает «защитный» и «ухудшается» до «переходного» и включает пол; нарушение целостности рынка включает аварийный режим (разброс цен площадок — вторым снимком подряд). Слом спроса, плечо и сквиз задают краткосрочный вердикт. «Дистрибуция» — справочный детектор: на режим и цель не влияет."]);
   return out;
 }
 
@@ -716,9 +748,9 @@ function aiPolicy(S){
     rules:{ladder:V3.ladder,block_bands:RB,daily_fix:FIXR,recovery_floor_ladder_pct:FL,capitulation_floor_pct:CAP,valuation_percentiles:{expensive_min:VAL.expensive_min_percentile,cheap_max:CH,recovery_anchor_below:REC},tactical_hysteresis:HY,
       regime_tree:"два и более неблагоприятных блока → defensive; неблагоприятен demand → deteriorating; неблагоприятен только macro или только cycle → transition; благоприятны demand и cycle либо demand и macro → constructive; благоприятны macro и cycle при нейтральном demand → unconfirmed_positive; иначе transition",
       valuation_gate:`без MVRV или при его перцентиле от ${gatePct(S)} режим не выше transition`,
-      regime_change:`среднесрочный режим, полы и цель решаются раз в сутки, на фиксе — первом снимке не раньше ${p2(FIXR.hour_utc)}:00 UTC; понижение — на этом фиксе, повышение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт; emergency — сразу, на любом снимке`,
+      regime_change:`среднесрочный режим, полы и цель решаются раз в сутки, на фиксе — первом снимке не раньше ${p2(FIXR.hour_utc)}:00 UTC; понижение — на этом фиксе, повышение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт; emergency — на любом снимке: депег стейблкоина — сразу, разброс цен площадок без депега — на втором снимке подряд (decision.inputs.integrity)`,
       recovery_floor:`${FL.join(" / ")} % по 1 / 2 / 3 фиксам подряд с подтверждённым детектором recovery: якорь (MVRV-перцентиль ниже ${REC}) и не меньше двух из трёх баллов (trend, etf, exchange_supply) не ниже нуля; блокируется сработавшим macro_shock; снимается на фиксе, где детектор не подтверждён`,
-      capitulation_floor:`${CAP} % при MVRV-перцентиле не выше ${CH}`,
+      capitulation_floor:`${CAP} % при MVRV-перцентиле не выше ${CH}; снимается на третьем фиксе подряд без «дёшево», пропущенные сутки обнуляют счёт (decision.inputs.capitulation_floor)`,
       cheap_two_windows:"якорь recovery и пол капитуляции требуют согласия двух окон MVRV: четырёх лет (mvrv_percentile) и всей истории (mvrv_percentile_deep); цена BTC, ниже которой условие выполнено во всех окнах правила, — valuation_levels.levels[].rule_price_usd",
       no_cap:"верхнего ограничения цели по оценке нет; детектор distribution справочный — на режим и цель не влияет",
       execution:executionPolicySentence(mon.assumptions?.tranched_execution)},
@@ -742,7 +774,7 @@ async function pullSnapshot(st,fetchImpl,now){
     return{snap,etag:r.headers?.get?.("etag")||null,okAt:now(),err:null,changed:snap?.generated_at!==st.snap?.generated_at};
   }catch(e){return{...st,err:String(e?.message||e),changed:false}}
 }
-const VIEW={num,sgn,dm,wordOf,changeLog,leadOf,tactLine,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
+const VIEW={num,sgn,dm,wordOf,changeLog,leadOf,tactLine,integrityOf,closedBelowCap,capExitText,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
 /* VIEW:END */
 const $=id=>document.getElementById(id);
 /* Канвасы рисуются вручную, поэтому берут цвета из тех же токенов, что и CSS —

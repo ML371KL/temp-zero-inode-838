@@ -39,6 +39,11 @@ const ok=(x,msg)=>{if(!x)fail.push(msg)};
   ok(pubFresh.raw?.oi_by_venue, "OI не опубликован — накопленный ряд снова не переживёт смену машины");
   eq(pubFresh.raw, { oi_by_venue: byVenue }, "публикуется только oi_by_venue, остальное из raw режется");
   eq(pubFresh.price, 70000, "остальные поля строки не трогаются");
+  // Выпуск 2.16.0: строка с OI в монетах публикует только его — размер строки не растёт.
+  const coins = { Deribit: 10334.0, OKX: 27888.9 }, freshCoins = { ...fresh, raw: { ...fresh.raw, oi_btc_by_venue: coins } };
+  eq(publicHistoryEntryV1(freshCoins, { hourlyCut: cut }).raw, { oi_btc_by_venue: coins }, "строка с OI в монетах публикует только его");
+  ok(JSON.stringify(publicHistoryEntryV1(freshCoins, { hourlyCut: cut })).length <= JSON.stringify(pubFresh).length, "OI в монетах не длиннее долларового");
+  ok(!("raw" in publicHistoryEntryV1({ ...freshCoins, t: old_.t }, { hourlyCut: cut })), "вне почасового окна OI в монетах тоже не публикуется");
   ok(!("oi_usd" in (pubFresh.raw || {})), "внутренние входы не утекают в публикацию");
 
   // За почасовым окном строки прорежены до одной в сутки, и базы из них не считаются.
@@ -873,7 +878,7 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
   eq(reviveSplicedDays(canon(2),cached,{maxDays:1}),null,"и подчиняется тому же остатку предела");
 
   // --- ноги и разбор ответа The Block ---
-  eq(ETF_LEG_NAMES,["The Block","The Block (tbstat)","SosoValue"],"ноги источника ETF публикуются в порядке резервов");
+  eq(ETF_LEG_NAMES,["The Block","The Block (tbstat)","SosoValue","Эмитенты (btcetfdata)"],"ноги источника ETF публикуются в порядке резервов");
   const points=[{Timestamp:1791288000,Result:118800000},{Timestamp:1791374400,Result:-487100000}],jf={Frequency:"Daily",Series:{"Total Net Flow":{Data:points}}};
   const want=[{t:1791288000000,v:118800000},{t:1791374400000,v:-487100000}];
   eq(parseEtfFlowJson(JSON.stringify({ok:true,status:"success",message:"Success!",data:{chart:{id:274646,jsonFile:jf},meta:{}},error:""})),want,"новый конверт chart-API (/api/tbco/…) разбирается");
@@ -1304,7 +1309,8 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
 // ТЕНЕВАЯ КАРТОЧКА «OI · СУТОЧНЫЙ СБРОС»: ЦЕНА И OI ОТ ОДНОЙ БАЗЫ. Раньше OI сравнивался со снимком
 // 22 часа назад, а цена — с полуночью UTC (в 09:53 это 9,9 часа) под общей подписью «24ч».
 {
-  const H=36e5,now=Date.UTC(2026,9,10,9,53),mk=(hoursAgo,over={})=>({t:new Date(now-hoursAgo*H).toISOString(),price:80000+hoursAgo*10,raw:{oi_by_venue:{Deribit:1e9+hoursAgo*1e6,OKX:2e9}},...over});
+  // Выпуск 2.16.0: OI карточки — в монетах (oi_btc_by_venue); суточное окно то же.
+  const H=36e5,now=Date.UTC(2026,9,10,9,53),mk=(hoursAgo,over={})=>({t:new Date(now-hoursAgo*H).toISOString(),price:80000+hoursAgo*10,raw:{oi_btc_by_venue:{Deribit:1e9+hoursAgo*1e6,OKX:2e9}},...over});
   // Такт 15 минут, записи от 30 до 20 часов назад: цена и OI у каждой свои, чтобы база была опознаваема.
   const hist=[];for(let m=30*60;m>=20*60;m-=15)hist.push(mk(m/60));
   const nowOi={Deribit:.9e9,OKX:2e9},args={oiNowByVenue:nowOi,priceNow:82766,now};
@@ -1345,5 +1351,8 @@ if(fail.length){console.error("Unit tests failed:\n- "+fail.join("\n- "));proces
 // Observation freshness rejects future-dated data as well as stale data.
 assert.equal(validObservationAge({observed_at:new Date(Date.now()+2*3600000).toISOString()},24*3600000),false,"future observation rejected");
 assert.equal(validObservationAge({observed_at:new Date(Date.now()-2*3600000).toISOString()},24*3600000),true,"fresh observation accepted");
+
+// Выпуск 2.16.0: слои данных новой версии (сверка дневных свечей, OI в монетах, нога эмитентов ETF).
+await import("./release-2160-test.mjs");
 
 console.log("Unit tests OK");

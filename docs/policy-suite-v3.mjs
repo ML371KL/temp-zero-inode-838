@@ -3,17 +3,20 @@
  *
  * Набор ничего не считает сам. Он называет, чем принимается боевое решение:
  *   - баллы семей и блоков — запертые разделы модели v1 (docs/model-policy-v1.mjs, locked_sections);
- *   - режим, полы и доля — движок docs/policy-v3-candidate.mjs ревизии 2, без единой правки
- *     (суточный фикс, хешрейт по 30-дневным средним, «дёшево» по согласию двух окон MVRV,
- *     тренд по закрытому дню, пол восстановления 40/60/80, без потолка эйфории и «Дистрибуции»);
+ *   - режим, полы и доля — движок docs/policy-v3-candidate.mjs (суточный фикс, хешрейт по 30-дневным
+ *     средним, «дёшево» по согласию двух окон MVRV, тренд по закрытому дню, пол восстановления 40/60/80,
+ *     без потолка эйфории и «Дистрибуции»); с ревизии 2 набора (движок ревизии 3) — авария по разбросу
+ *     площадок только с подтверждением, выход пола капитуляции по трём фиксам, OI в монетах;
  *   - исполнение — docs/execution-policy-v1.mjs.
  *
  * Прежний набор btc-decision-suite-v1 не изменён и продолжает считаться: он даёт баллы семей и
- * ведётся в мониторе отдельной линией. Любая правка движка или этого файла меняет contract_sha256;
- * правило, меняющее цель при тех же входах, — новый набор, а не правка этого.
+ * ведётся в мониторе отдельной линией. Любая правка движка или этого файла меняет contract_sha256.
+ * Правило, меняющее цель при тех же входах, вводится только записью решения владельца: ревизией этого
+ * набора (ревизия 2 — 05.12.2026) либо новым набором. Хэш прежней ревизии остаётся известным
+ * (superseded_revisions): её решения лежат в журнале и в снимке, с которого стартует выпуск.
  */
 
-import { POLICY_V3_CANDIDATE, allocationDecisionV3, blockScoresV1Port, dailyHysteresisStepV3, fixClockV3, macroShockStateV1Port, mvrvDeepPercentileV3, recoveryStateV1Port, scoreExchangeSupplyV3, scoreNetworkV3, scoreTrendV3, scoreValuationV3, strategicCandidateV1Port, strategicCriticalV1Port } from "./policy-v3-candidate.mjs";
+import { POLICY_V3_CANDIDATE, allocationDecisionV3, blockScoresV1Port, capitulationFloorStepV3, dailyHysteresisStepV3, fixClockV3, integrityConfirmStepV3, integrityPartsV3, macroShockStateV1Port, mvrvDeepPercentileV3, recoveryStateV1Port, scoreExchangeSupplyV3, scoreNetworkV3, scoreOiQualityV3, scoreTrendV3, scoreValuationV3, strategicCandidateV1Port, strategicCriticalV1Port } from "./policy-v3-candidate.mjs";
 import { MODEL_POLICY_V1 } from "./model-policy-v1.mjs";
 import { EXECUTION_POLICY_V1 } from "./execution-policy-v1.mjs";
 
@@ -37,9 +40,29 @@ export const POLICY_SUITE_V3_DECISION_RECORD=deepFreeze({
   review:"Прежний набор ведётся линией policy_v1_frozen; результат боевой линии сравнивается с ней, с «тремя средними» и с постоянной долей.",
 });
 
+// Ревизия 2 набора (выпуск 2.16.0). Запись решения — по POLICY.md: цель, основание, что меняется и
+// что нет, ожидание и как проверяется. Числа — в changes движка ревизии 3 (docs/policy-v3-candidate.mjs).
+export const POLICY_SUITE_V3_REVISION_2_RECORD=deepFreeze({
+  revision:2,
+  approved_by:"owner",
+  approved_at:"2026-12-05",
+  objective:"Убрать из боевого решения два эффекта исполнения и одну ошибку измерения, найденные разбором 05.12.2026: аварийный режим по одному снимку с разбросом цен площадок, пол капитуляции, который снимается первым же отскоком, и открытый интерес в долларах.",
+  basis:"Разбор 05.12.2026 (audit-838-2026-12-05, разделы 6.2–6.4 и 8). 04.12.2026 в 23:09 UTC разброс площадок на одном снимке (USD 497 б.п., USDT 264 б.п., депега нет) включил аварийный режим и обнулил цель на минимуме обвала; через 15 минут режим снят. Пол капитуляции без зазора в 2018–19 и 2022–23 годах включался и снимался 18 раз за 134 дня пола, а панель исполняет повышение траншами, понижение сразу. OI линейных площадок в долларах — монеты × цена: 03–05.12 позиции в монетах выросли на 23 %, панель писала «OI стабилен».",
+  what_changes:[
+    "integrity_dispersion_confirmed: разброс площадок без депега включает аварийный режим на втором снимке сборщика подряд (не раньше чем через 10 минут после первого); на первом — «наблюдение, ждёт подтверждения», решение не меняется; депег — сразу; выход — как был",
+    "capitulation_floor_exit: пол капитуляции снимается на третьем фиксе подряд без «дёшево»; фикс с «дёшево» и пропущенные сутки обнуляют счёт; включение — как было",
+    "oi_in_coins: семья «цена × OI» (тактика) и суточный сброс OI считают изменение открытого интереса в монетах; пороги прежние; на цель не влияет",
+  ],
+  unchanged:"Лестница, баллы и пороги всех семей, полосы блоков, дерево гейтов, суточный фикс, пол восстановления, порог «дёшево», условие целостности рынка (замок market_integrity_v1), исполнение. Запертые секции модели v1 не тронуты; линия policy_v1_frozen и линии атрибуции v1_* считаются по правилам v1.",
+  expectation:"Меньше смен цели без экономической причины: аварийный режим остаётся на депег и устойчивый разброс, пол капитуляции переживает отскок на 7–8 % у порога. На истории выход по трём фиксам не хуже и не лучше прежнего правила в пределах шума двух циклов (числа — changes[capitulation_floor_exit].numbers движка); довод — исполнимость при исполнении траншами.",
+  review:"Форвард: аварийные эпизоды и «ожидания подтверждения» видны в журнале решений (decision.inputs.integrity) и в журнале смен цели; дни пола капитуляции и его снятия — в журнале смен цели; монитор сравнивает боевую линию с policy_v1_frozen, «тремя средними» и постоянной долей, как и раньше.",
+});
+
 export const POLICY_SUITE_V3=Object.freeze({
   id:"btc-decision-suite-v3",
   version:3,
+  revision:POLICY_SUITE_V3_REVISION_2_RECORD.revision,
+  revised_at:POLICY_SUITE_V3_REVISION_2_RECORD.approved_at,
   status:"live",
   approved_at:POLICY_SUITE_V3_DECISION_RECORD.approved_at,
   historical_recalibration:"disabled",
@@ -48,18 +71,24 @@ export const POLICY_SUITE_V3=Object.freeze({
   decision_engine_revision:POLICY_V3_CANDIDATE.revision,
   // SHA-256 текста docs/policy-v3-candidate.mjs (переводы строк LF). Сверяется замок-тестом: движок
   // целиком, включая неэкспортируемый шаг линии, входит в обязательство набора.
-  engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",
+  engine_module_sha256:"ae798b38687df30eabcd4c2aa5872f4216d9c8df932630d8bee6ee8a0075eaac",
   model_policy_id:MODEL_POLICY_V1.id,
   execution_policy_id:EXECUTION_POLICY_V1.id,
-  contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab",
+  contract_sha256:"ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28",
+  // Прежние ревизии набора: их решения лежат в журнале и в снимке, с которого стартует выпуск. Правило
+  // доли у них то же (allocationDecisionV3 от режима, ступени пола и пола капитуляции), поэтому запись
+  // прежней ревизии воспроизводится нынешним кодом; принимается она только как стартовый снимок выпуска.
+  superseded_revisions:Object.freeze([
+    Object.freeze({revision:1,approved_at:"2026-11-20",engine_revision:2,engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab",last_commit:"ed5784d45c86b19109f65f77622fe93687545e1f"}),
+  ]),
 });
 
 const source=fn=>fn.toString().replace(/\r\n/g,"\n");
 
 export function policySuiteContractV3(){
-  const{id,version,supersedes,decision_engine_id,decision_engine_revision,engine_module_sha256}=POLICY_SUITE_V3;
+  const{id,version,revision,supersedes,decision_engine_id,decision_engine_revision,engine_module_sha256,superseded_revisions}=POLICY_SUITE_V3;
   return{
-    suite:{id,version,supersedes,decision_engine_id,decision_engine_revision,engine_module_sha256},
+    suite:{id,version,revision,supersedes,decision_engine_id,decision_engine_revision,engine_module_sha256,superseded_revisions},
     engine:POLICY_V3_CANDIDATE,
     engine_code:{
       allocationDecisionV3:source(allocationDecisionV3),
@@ -75,10 +104,15 @@ export function policySuiteContractV3(){
       blockScoresV1Port:source(blockScoresV1Port),
       recoveryStateV1Port:source(recoveryStateV1Port),
       macroShockStateV1Port:source(macroShockStateV1Port),
+      capitulationFloorStepV3:source(capitulationFloorStepV3),
+      integrityPartsV3:source(integrityPartsV3),
+      integrityConfirmStepV3:source(integrityConfirmStepV3),
+      scoreOiQualityV3:source(scoreOiQualityV3),
     },
     model:MODEL_POLICY_V1,
     execution:EXECUTION_POLICY_V1,
     decision_record:POLICY_SUITE_V3_DECISION_RECORD,
+    revision_records:[POLICY_SUITE_V3_REVISION_2_RECORD],
   };
 }
 

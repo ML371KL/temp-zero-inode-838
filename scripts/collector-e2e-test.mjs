@@ -63,20 +63,27 @@ try{
   // ---- C7г. «OI · суточный сброс»: цена и OI от одной записи истории, подпись — её возраст ----
   {
     const now=Date.now(),P=cold.pub.price;
-    const row=(hoursAgo,price,oi)=>({t:new Date(now-hoursAgo*H).toISOString(),strategic:0,tactical:0,price,phase:"фикстура",raw:{oi_by_venue:oi}});
-    // Ровно сутки назад: OI площадок ниже нынешнего (1,1 / 4,8 / 3,1 млрд $ в синтетике) на 5,88 %, цена −3 %.
-    // Ловушки: запись 22 часа назад (прежняя база OI) и запись 2 часа назад с другой ценой и другим OI.
-    const base={Deribit:1.0e9,Hyperliquid:4.5e9,OKX:3.0e9};
+    // Выпуск 2.16.0: OI — в монетах. Строки истории новой формы несут oi_btc_by_venue; строка прежней формы
+    // (только долларовый oi_by_venue) переводится в монеты делением на цену строки.
+    const row=(hoursAgo,price,btc)=>({t:new Date(now-hoursAgo*H).toISOString(),strategic:0,tactical:0,price,phase:"фикстура",raw:{oi_by_venue:Object.fromEntries(Object.entries(btc).map(([k,v])=>[k,v*price])),oi_btc_by_venue:btc}});
+    const usdRow=(hoursAgo,price,btc)=>({t:new Date(now-hoursAgo*H).toISOString(),strategic:0,tactical:0,price,phase:"фикстура",raw:{oi_by_venue:Object.fromEntries(Object.entries(btc).map(([k,v])=>[k,v*price]))}});
+    // Ровно сутки назад: OI площадок в монетах ниже нынешнего (13 750 / 60 000 / 38 750 BTC в синтетике), цена −3 %;
+    // эта строка — прежней формы, в долларах. Ловушки: запись 22 часа назад (прежняя база OI) и запись 2 часа назад.
+    const base={Deribit:13000,Hyperliquid:56000,OKX:36500};
     const previous={...cold.state,history:[
-      row(26,P*.90,{Deribit:2e9,Hyperliquid:9e9,OKX:6e9}),
-      row(24,P*.97,base),
-      row(22,P*1.10,{Deribit:.5e9,Hyperliquid:2e9,OKX:1.5e9}),
-      row(2,P*1.20,{Deribit:.3e9,Hyperliquid:1e9,OKX:1e9}),
+      row(26,P*.90,{Deribit:26000,Hyperliquid:112000,OKX:73000}),
+      usdRow(24,P*.97,base),
+      row(22,P*1.10,{Deribit:6500,Hyperliquid:28000,OKX:18250}),
+      row(2,P*1.20,{Deribit:3900,Hyperliquid:16800,OKX:10950}),
     ]};
     const got=tick({previous}),c=card(got.pub,"oi_purge_24h");
-    const oiExpected=(1.1e9+4.8e9+3.1e9)/(1.0e9+4.5e9+3.0e9)*100-100,priceExpected=got.pub.price/(P*.97)*100-100;
+    const oiExpected=(13750+60000+38750)/(13000+56000+36500)*100-100,priceExpected=got.pub.price/(P*.97)*100-100;
     assert.ok(Math.abs(c.value_num-oiExpected)<1e-6,`OI обязан сравниваться со снимком сутки назад: ${c.value_num} против ${oiExpected}`);
     assert.equal(c.value,`+${oiExpected.toFixed(1)}% / 24ч`);
+    // «Цена × OI» — тоже в монетах: семидневной базы в этой истории нет, карточка называет OI в BTC.
+    const q=card(got.pub,"oi_quality");
+    assert.deepEqual([q.value,q.delta,/в монетах \(BTC\)/.test(q.note)],["история накапливается","OI 112.5 тыс. BTC",true],"карточка «цена × OI» пересчитана по OI в монетах");
+    assert.ok(got.pub.history.at(-1).raw?.oi_btc_by_venue&&!("oi_by_venue" in got.pub.history.at(-1).raw),"в публикуемой строке истории — OI в монетах");
     assert.equal(c.delta,`цена +${priceExpected.toFixed(1)}% / 24ч`,"цена обязана сравниваться с ТЕМ ЖЕ снимком, а не с закрытием прошлых суток");
     // Пауза публикации: ближайший снимок — 26 часов назад. Подпись называет настоящее окно.
     const gapped=tick({previous:{...previous,history:previous.history.filter(h=>Date.parse(h.t)<now-25*H)}});
@@ -122,7 +129,10 @@ try{
       if(close<floor.rule_price_usd*.998)assert.equal(live.cheap,true,"цена ниже цены правила — правило видит «дёшево»");
       if(close>floor.rule_price_usd*1.002)assert.equal(live.cheap,false,"цена выше цены правила — правило «дёшево» не видит");}
     // Карточки детекторов так, как их читает правило, и разница фиксов: на холодном старте её нет.
-    assert.deepEqual(Object.keys(live.detectors),["recovery","macro_shock","distribution"]);
+    assert.deepEqual(Object.keys(live.detectors),["recovery","macro_shock","distribution","integrity"]);
+    // Выпуск 2.16.0: карточка целостности рынка — по правилу набора v3 (подтверждение разброса вторым снимком).
+    assert.deepEqual([live.detectors.integrity.state,live.detectors.integrity.pending,s.decision.inputs.integrity.state,s.decision.inputs.integrity.streak],[s.detectors.find(d=>d.id==="integrity").state,false,s.detectors.find(d=>d.id==="integrity").state,null]);
+    assert.match(live.detectors.integrity.logic,/на втором снимке подряд/);
     assert.deepEqual([live.detectors.recovery.state,live.detectors.macro_shock.state,live.detectors.distribution.reference],[live.recovery.state,live.macro_shock_state,true]);
     assert.equal(s.regime_meta.strategic.fix_diff,null,"холодный старт: прошлого фикса нет — разницы фиксов нет");
     // Сверка потоков и остатка бирж: в синтетике три ряда — независимые блуждания, разрыв заведомо
@@ -287,7 +297,9 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
     const main=drive(),{snap,extras,parameters}=main,v=extras.variantInputs,det=id=>snap.detectors.find(x=>x.id===id).state,mvrv=snap.metrics.find(x=>x.id==="mvrv_cycle");
     // Имена параметров вызова — граница потоков «сборщик» ↔ «монитор» (SPEC 1.3): прежние четырнадцать и четыре новых.
     assert.deepEqual(parameters,["previousMonitor","referenceDecision","referenceRegimeMeta","variantRun","now","price","decision","inputSummary","sourceVintages","revisionAlerts","cashQuotePct","cashQuoteBasis","priceSeries","previousSnapshotPresent","regimeMeta","shadowHysteresis","v2Inputs","variantInputs","shadowValues","regimeBirth","tickDiff"],"параметры вызова монитора: с выпуска 2.15.0 — опора v1 и готовый прогон движка вариантов");
-    assert.deepEqual(Object.keys(v),["price","hard_override","v1","families","series","observed_at"],"входы вариантов — ровно ключи SPEC 1.4");
+    // Выпуск 2.16.0: плюс признак аварии линии v3 (правило ревизии 3) — булево, рядом с признаком v1.
+    assert.deepEqual(Object.keys(v),["price","hard_override","hard_override_v3","v1","families","series","observed_at"],"входы вариантов — ключи SPEC 1.4 и признак аварии v3");
+    assert.equal(v.hard_override_v3,snap.decision.strategic==="emergency","признак аварии v3 — тот, по которому принято решение");
     // critical_ok — покрытие среднесрочного контура; в снимке публикуется только общее (оба горизонта),
     // поэтому сверяется следствие: общее покрытие в порядке — значит, и среднесрочное тоже.
     assert.equal(typeof v.v1.critical_ok,"boolean");
@@ -341,6 +353,50 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
   const base=offlineTick(live());
   assert.equal(base.verify.status,0,`такт без сети на исправном состоянии обязан проходить гейт публикации:\n${base.verify.text}`);
 
+  // ---- П5 (выпуск 2.16.0). Сверка дневных свечей: закрытие дня, расходящееся с Bitstamp и Kraken, — медианой ----
+  {
+    const st=live(),price=st.datasets.market.data.price,day=price.at(-10),refs=price.filter(p=>p.t+DAY<=Date.now()).map(p=>({t:p.t,v:p.t===day.t?p.v*1.06:p.v*1.001}));
+    st.datasets.candle_refs={data:{bitstamp:refs,kraken:refs.map(p=>({t:p.t,v:p.t===day.t?p.v*1.0004:p.v/1.001}))},observed_at:new Date(refs.at(-1).t).toISOString(),fetched_at:new Date().toISOString(),source:"Bitstamp · Kraken",source_url:"https://www.bitstamp.net/api/",source_urls:["https://www.bitstamp.net/api/"]};
+    const got=offlineTick(st),w=(got.pub.data_warnings||[]).find(x=>x.code==="daily_close_repaired");
+    assert.equal(got.verify.status,0,got.verify.text);
+    assert.ok(w&&w.value===1&&w.text.includes(new Date(day.t).toISOString().slice(8,10)),`испорченная свеча восстановлена и названа: ${JSON.stringify(w)}`);
+    // Ряд цены, который читают карточки, — восстановленный: закрытие дня — медиана трёх площадок (Bitstamp).
+    const ser=card(got.pub,"drawdown").series,fixed=ser.find(p=>p.t===day.t);
+    assert.ok(fixed&&Math.abs(fixed.v/(day.v*1.06)-1)<1e-9,`ряд цены после сверки: ${fixed?.v} против ${day.v*1.06}`);
+    assert.equal(base.pub.data_warnings?.some(x=>x.code==="daily_close_repaired")??false,false,"без данных сверки ряд как есть");
+  }
+
+  // ---- П2 (выпуск 2.16.0). Аварийный режим по разбросу площадок — только вторым снимком подряд ----
+  // Кэш спота с разбросом в группе USD (Coinbase на 5 % ниже остальных, ≈ 526 б.п.; депега нет): замок v1
+  // видит аварию, правило набора v3 — «ждёт подтверждения»; второй снимок через 15 минут — авария; разброс
+  // ушёл — прежняя цель сразу. Депег — авария сразу, на первом же снимке.
+  {
+    const spread=st=>{const x=structuredClone(st);x.datasets.spot.data.coinbase=x.datasets.spot.data.kraken*0.95;return x;};
+    const baseTarget=base.pub.decision.target_pct;
+    const first=offlineTick(spread(live())),d1=first.pub.decision,card1=first.pub.detectors.find(x=>x.id==="integrity");
+    assert.equal(first.verify.status,0,`ожидание подтверждения проходит гейт публикации:\n${first.verify.text}`);
+    assert.equal(first.pub.reference_v1.decision.strategic,"emergency","опора v1 — по замку как есть: авария сразу");
+    assert.deepEqual([d1.strategic==="emergency",d1.target_pct,d1.inputs.integrity.state,d1.inputs.integrity.by,d1.inputs.integrity.streak],[false,baseTarget,"pending",null,{since:first.pub.generated_at,snapshots:1}],"первый снимок с разбросом цель не меняет");
+    assert.ok(d1.reason_codes.includes("integrity_unconfirmed"),"причина названа в записи решения");
+    assert.deepEqual([card1.state,card1.pending,/ждёт подтверждения следующим снимком/.test(card1.inputs),first.pub.live_inputs.detectors.integrity.state,first.pub.live_inputs.detectors.integrity.pending],["watch",true,true,"watch",true]);
+    assert.deepEqual([first.pub.regime.tactical==="emergency",first.pub.override,/Аварийная/.test(first.pub.phase)],[false,null,false],"краткосрочный режим, баннер и фаза — по боевому правилу");
+    // Следующий снимок с тем же разбросом через 15 минут (счёт снимков — из записи прошлого решения).
+    const prev2=structuredClone(first.state);prev2.decision.inputs.integrity.streak.since=new Date(Date.parse(first.pub.generated_at)-15*60_000).toISOString();
+    const second=offlineTick(prev2),d2=second.pub.decision;
+    assert.equal(second.verify.status,0,`подтверждённая авария проходит гейт публикации:\n${second.verify.text}`);
+    assert.deepEqual([d2.strategic,d2.target_pct,d2.binding_overlays,d2.inputs.integrity.state,d2.inputs.integrity.by,d2.inputs.integrity.streak.snapshots],["emergency",0,["emergency_override"],"fired","dispersion",2]);
+    assert.deepEqual([second.pub.regime.tactical,second.pub.override,second.pub.detectors.find(x=>x.id==="integrity").state,second.pub.live_inputs.detectors.integrity.state],["emergency","НАРУШЕНИЕ ЦЕЛОСТНОСТИ РЫНКА","fired","fired"]);
+    // Разброс ушёл: прежняя цель сразу, счёт снимков обнулён.
+    const prev3=structuredClone(second.state);prev3.datasets.spot.data=structuredClone(live().datasets.spot.data);
+    const third=offlineTick(prev3),d3=third.pub.decision;
+    assert.equal(third.verify.status,0,third.verify.text);
+    assert.deepEqual([d3.strategic==="emergency",d3.target_pct,d3.inputs.integrity.streak,third.pub.override],[false,baseTarget,null,null],"выход из аварии — первый снимок без условия");
+    // Депег — сразу.
+    const depeg=st=>{const x=structuredClone(st);x.datasets.pegs.data.USDT=0.88;return x;};
+    const dp=offlineTick(depeg(live())),dd=dp.pub.decision;
+    assert.deepEqual([dd.strategic,dd.target_pct,dd.inputs.integrity.state,dd.inputs.integrity.by,dp.pub.reference_v1.decision.strategic],["emergency",0,"fired","depeg","emergency"],"депег — авария на первом снимке");
+  }
+
   // ---- Н7а. Отказали все три ноги потоков ETF, кэша канона нет: состав источника по ногам опубликован ----
   // Прошлый пакет ETF каноном служить не может (его источник — не The Block), резерв тоже молчит: загрузчик
   // отказывает целиком и уносит состояние ног с собой. Ряд при этом остаётся из прошлого пакета (stale), а
@@ -350,7 +406,7 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
     const etf=base.pub.sources.etf;
     assert.equal(etf.state,"stale");
     assert.match(etf.error,/^ETF flows unavailable: /,"источник отказал целиком: ни зеркал, ни кэша канона, ни резерва");
-    assert.deepEqual(etf.legs?.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"]],"ноги публикуются и тогда, когда источник отказал целиком");
+    assert.deepEqual(etf.legs?.map(l=>[l.name,l.state]),[["The Block","fail"],["The Block (tbstat)","fail"],["SosoValue","fail"],["Эмитенты (btcetfdata)","fail"]],"ноги публикуются и тогда, когда источник отказал целиком");
     assert.ok(etf.legs.every(l=>/HTTP 503/.test(l.error)),"у каждой отказавшей ноги названа причина");
     assert.ok(etf.legs.every(l=>l.since===base.pub.generated_at),"и начало серии отказов — этот такт");
     assert.deepEqual(optionalSnapshotProblemsV1(base.pub),[],"ноги отказавшего источника проходят контракт снимка");
