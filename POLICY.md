@@ -8,7 +8,8 @@ names what makes the live decision and commits to it by hash
 
 - family and block scores — the locked sections of `btc-model-policy-v1`, unchanged;
 - regime, floors and allocation — the engine [`docs/policy-v3-candidate.mjs`](docs/policy-v3-candidate.mjs),
-  revision 2, without a single edit (the suite pins the SHA-256 of the module text);
+  revision 3 since suite revision 2 (release 2.16.0; revision 2 until then); the suite pins the SHA-256 of
+  the module text;
 - execution — `btc-execution-policy-v1`.
 
 The rules the engine applies:
@@ -28,8 +29,14 @@ The rules the engine applies:
   trend (last closed day). The other eight families are read as the locked v1 scoring produced them.
 - No euphoria cap and no verdict power for the distribution detector: neither could fire by
   construction.
-- Emergency overrides everything immediately, on any snapshot; a fix without sufficient data produces
-  no target and the decision is paused.
+- Emergency overrides everything, on any snapshot: a stablecoin depeg immediately; a cross-venue price
+  dispersion without a depeg on the second consecutive collector snapshot with the same condition, at
+  least 10 minutes after the first (suite revision 2). A fix without sufficient data produces no target
+  and the decision is paused.
+- Capitulation floor exit (suite revision 2): the floor is switched on by a fix with "cheap" and removed on
+  the third consecutive fix without it; a fix with "cheap" and a missed day reset the count.
+- Open interest in coins (suite revision 2): the price × OI family and the 24-hour OI purge measure the
+  change of open interest in BTC; dollars remain funding weights. Thresholds unchanged.
 
 The collector makes the final server-side decision: it runs the engine once per snapshot and turns its
 view into the decision record ([`scripts/live-decision-v3.mjs`](scripts/live-decision-v3.mjs)). The
@@ -47,6 +54,33 @@ prices; a level that does not agree with the engine's own percentile is withheld
 `regime_meta.strategic.fix_diff` is the difference between the last two fixes, and
 `live_inputs.detectors` holds the recovery, macro-shock and distribution cards as the live rule reads
 them. The suite contract hash and the locked model sections are unchanged.
+
+### Decision record, 2026-12-05 — suite v3, revision 2 (release 2.16.0)
+
+- **Approved** by the owner on 2026-12-05. **Basis:** the audit of 2026-12-05 (sections 6.2–6.4, 8).
+- **Objective.** Remove two execution effects and one measurement error from the live decision: an
+  emergency on one snapshot of cross-venue dispersion, a capitulation floor removed by the first rebound
+  over its threshold, and open interest measured in dollars.
+- **What changes.** (1) `integrity_dispersion_confirmed`: dispersion without a depeg (≥ 300 bp in one
+  quote group or ≥ 100 bp in both) enters the emergency on the second consecutive snapshot, at least 10
+  minutes after the first; on the first the detector is "watch, awaiting confirmation" and the decision does
+  not change; a depeg (≥ 10 %, or ≥ 5 % / double ≥ 1 % confirmed by the market) — immediately; exit
+  unchanged. On 2026-12-04 at 23:09 UTC one snapshot (USD 497 bp, USDT 264 bp, no depeg) zeroed the target
+  at the low of the crash and the next restored it. (2) `capitulation_floor_exit`: removed on the third
+  consecutive fix without "cheap". On the archive's daily grid (`scripts/variants-history.mjs`, section 3a)
+  the engine's candidate gives 42.4 / 1.38 / −40.4 → 43.8 / 1.41 / −41.4 since 2013 and 33.2 / 1.16 / −38.6
+  → 35.7 / 1.22 / −38.6 since 2018-06, the ETF era unchanged; floor days 255 → 315, entries 32 → 24. The
+  audit's own count since 2015 (40 % on floor days, 5 % otherwise): 1.823 / 1.744 (fix / tranches) →
+  1.830 / 1.820. The argument is executability, not return. (3) `oi_in_coins`: no effect on the target
+  (the leverage block has zero strategic weight); changes the tactical verdict and the leverage and short
+  squeeze detectors.
+- **Unchanged.** The locked sections of model v1 (their digests and the v1 suite hash), the integrity
+  condition itself, thresholds, ladder, gates, floors' entry. The line `policy_v1_frozen` and the
+  attribution lines `v1_*` keep the v1 rule.
+- **Mechanics.** Engine revision 3; suite `revision: 2` with a new `contract_sha256`; the previous
+  revision's hash is listed in `superseded_revisions` and accepted only as the starting snapshot of the
+  release (window 1.5 hours). The confirmation count is carried in `decision.inputs.integrity`, the floor
+  count in the engine state and `decision.inputs.capitulation_floor`.
 
 ### Decision record, 2026-11-20
 
@@ -126,6 +160,14 @@ Do not edit `policy-v1`, the v3 engine or the suite contracts in response to new
 Data-source repairs, schema validation and display fixes may continue without creating a new policy
 when they do not alter the economic decision rule. Any change that can alter the target allocation
 for the same valid input snapshot is a policy change.
+
+**Data repairs, release 2.16.0 (owner-approved 2026-12-05).** (1) *Daily candles*: a closed day of the
+Coinbase daily series that differs from the median of Bitstamp and Kraken closes by more than 0.5 % takes
+the median of the venues; the day is listed in `data_warnings` (`daily_close_repaired`). On 2026-11-13 the
+Coinbase candle had close = low = 64,113 USD against 68,226 (Bitstamp) and 68,236 (Kraken). (2) *ETF issuer
+leg*: holdings of seven funds in BTC published by the issuers (btcetfdata.com) cross-check the flow canon
+on the last complete day (tolerance 1,500 BTC or 25 %) and serve as a third-stage reserve. (3) *CFTC
+label*: the −1 branch for a managers' net-long reduction gets its own label. None changes a score rule.
 
 **Data repair, 2026-11-09 (owner-approved): Coin Metrics exchange flows.** The provider recomputed its
 whole history up to 2026-04-09 on one address-labelling set (2026-04-02…20) and has computed every day

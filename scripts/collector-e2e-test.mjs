@@ -356,10 +356,13 @@ console.log(JSON.stringify({snap:{price:snap.price,regime:snap.regime,regime_met
   // ---- П5 (выпуск 2.16.0). Сверка дневных свечей: закрытие дня, расходящееся с Bitstamp и Kraken, — медианой ----
   {
     const st=live(),price=st.datasets.market.data.price,day=price.at(-10),refs=price.filter(p=>p.t+DAY<=Date.now()).map(p=>({t:p.t,v:p.t===day.t?p.v*1.06:p.v*1.001}));
-    st.datasets.candle_refs={data:{bitstamp:refs,kraken:refs.map(p=>({t:p.t,v:p.t===day.t?p.v*1.0004:p.v}))},observed_at:new Date(refs.at(-1).t).toISOString(),fetched_at:new Date().toISOString(),source:"Bitstamp · Kraken",source_url:"https://www.bitstamp.net/api/",source_urls:["https://www.bitstamp.net/api/"]};
+    st.datasets.candle_refs={data:{bitstamp:refs,kraken:refs.map(p=>({t:p.t,v:p.t===day.t?p.v*1.0004:p.v/1.001}))},observed_at:new Date(refs.at(-1).t).toISOString(),fetched_at:new Date().toISOString(),source:"Bitstamp · Kraken",source_url:"https://www.bitstamp.net/api/",source_urls:["https://www.bitstamp.net/api/"]};
     const got=offlineTick(st),w=(got.pub.data_warnings||[]).find(x=>x.code==="daily_close_repaired");
     assert.equal(got.verify.status,0,got.verify.text);
     assert.ok(w&&w.value===1&&w.text.includes(new Date(day.t).toISOString().slice(8,10)),`испорченная свеча восстановлена и названа: ${JSON.stringify(w)}`);
+    // Ряд цены, который читают карточки, — восстановленный: закрытие дня — медиана трёх площадок (Bitstamp).
+    const ser=card(got.pub,"drawdown").series,fixed=ser.find(p=>p.t===day.t);
+    assert.ok(fixed&&Math.abs(fixed.v/(day.v*1.06)-1)<1e-9,`ряд цены после сверки: ${fixed?.v} против ${day.v*1.06}`);
     assert.equal(base.pub.data_warnings?.some(x=>x.code==="daily_close_repaired")??false,false,"без данных сверки ряд как есть");
   }
 
