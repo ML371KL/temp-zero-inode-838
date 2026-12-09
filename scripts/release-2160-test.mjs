@@ -75,7 +75,7 @@ const ok = (x, msg = "") => { checks++; assert.ok(x, msg); };
   eq(ETF_LEG_NAMES, ["The Block", "The Block (tbstat)", "SosoValue", ETF_ISSUER_LEG], "четвёртая нога — эмитенты");
   eq(ETF_ISSUER_FUNDS, { IBIT: 0, FBTC: 0, BITB: 0, GBTC: 1, BTC: 1, ARKB: 1, HODL: 1 }, "семь фондов; GBTC, BTC, ARKB, HODL публикуют запас на T+1");
   const now = Date.parse("2026-12-05T02:39:38Z"), sec = s => d(s) / 1000 + 3600;
-  eq(parseIssuerHoldings([[sec("2026-12-02"), 728740.64], [sec("2026-12-03") - 3000, 1], [sec("2026-12-03"), 720683.53], ["x", 5], [sec("2026-12-04"), -1], [sec("2026-12-09"), 700000], null]),
+  eq(parseIssuerHoldings([[sec("2026-12-02"), 728740.64], [sec("2026-12-03") - 3000, 1], [sec("2026-12-03"), 720683.53], ["x", 5], [sec("2026-12-04"), -1], [Math.floor(Date.now() / 1000) + 2 * 86400, 700000], null]),
     [{ t: d("2026-12-02"), v: 728740.64 }, { t: d("2026-12-03"), v: 720683.53 }], "день UTC, последняя запись за день; отрицательное, мусор и будущее — вон");
   eq(parseIssuerHoldings({}), []);
   // Синтетика: потоки 01–03.12 (пн 30.11 … чт 03.12); у фондов T+1 запас на дату следующего торгового дня.
