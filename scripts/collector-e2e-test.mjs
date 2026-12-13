@@ -190,7 +190,10 @@ try{
     const shiftModule=pathToFileURL(fileURLToPath(new URL("./collector-shift-clock.mjs",import.meta.url))).href;
     const lastFixDay=cold.state.monitoring.variants_state.v3.d,nextFix=(lastFixDay+1)*DAY+6.5*H,t0=Date.now();
     // Часы идут: каждый следующий прогон сценария чуть позже предыдущего, но в тех же сутках фикса.
-    const atFix=()=>({SHIFT_CLOCK_HOURS:String((nextFix-t0)/H),NODE_OPTIONS:`${process.env.NODE_OPTIONS||""} --import=${shiftModule}`.trim()});
+    // Сдвиг — к уже сдвинутым часам набора: под прогоном check со сдвигом (collector-shift-clock) t0 сдвинут,
+    // а переменная SHIFT_CLOCK_HOURS у дочернего процесса одна; без суммы его часы уезжали в прошлое
+    // относительно холодного старта, и фикс сценария не наступал (13.12.2026: красный check со сдвигом).
+    const atFix=()=>({SHIFT_CLOCK_HOURS:String((Number(process.env.SHIFT_CLOCK_HOURS)||0)+(nextFix-t0)/H),NODE_OPTIONS:`${process.env.NODE_OPTIONS||""} --import=${shiftModule}`.trim()});
     assert.ok(nextFix>t0,"фикс сценария — в будущем относительно настоящих часов");
     const now=cold.pub,liveNow=now.regime_meta.strategic,otherCandidate=liveNow.candidate==="defensive"?"transition":"defensive";
     assert.ok(liveNow.fix&&typeof liveNow.fix_at==="string","холодный старт оставляет снимок фикса в состоянии режима");
