@@ -147,8 +147,15 @@ try{
     {
       const supply=cold.state.datasets.coinmetrics.data.SplyExNtv,lastS=supply.at(-1),base=supply.find(p=>p.t===lastS.t-30*86400000),card=s.metrics.find(x=>x.id==="exchange_netflow_30d");
       assert.ok(base&&Math.abs(card.value_num-(lastS.v-base.v))<1e-6,`карточка месяца — изменение остатка: ${card.value_num}`);
-      assert.equal(card.source,"Coin Metrics · остаток бирж");
+      assert.equal(card.source,"Coin Metrics · остаток бирж без суток переезда");
+      assert.equal(s.metrics.find(x=>x.id==="exchange_supply").source,"Coin Metrics · без суток переезда бирж","подпись голосующей карточки семьи — тоже смена метода");
       assert.ok(Math.abs(exchangeFlowSupplyCheck(cold.state.datasets.coinmetrics.data).gap_btc-check.gap_btc)<1e-9,"в состоянии лежит сырой пакет поставщика");
+      // Сутки переезда бирж (13.12.2026): предупреждение в снимке — ровно то, что правка даёт на сыром пакете
+      // из состояния. Независимые блуждания синтетики дают и односторонние сутки — проводка проверяется на них.
+      const {neutralizeExchangeMigrationsV1,exchangeMigrationWarning}=await import("./fetch-snapshot.mjs");
+      const want=exchangeMigrationWarning(neutralizeExchangeMigrationsV1(cold.state.datasets.coinmetrics.data).summary,Date.parse(s.generated_at));
+      assert.ok(want,"фикстура обязана давать сутки переезда, иначе проверка пуста");
+      assert.deepEqual(s.data_warnings.find(x=>x.code==="exchange_migration_days")??null,want,"предупреждение о сутках переезда доезжает до снимка");
     }
     // На качество решения и состояние источника предупреждение не влияет.
     assert.equal(s.sources.coinmetrics.state,"mock");
@@ -183,7 +190,10 @@ try{
     const shiftModule=pathToFileURL(fileURLToPath(new URL("./collector-shift-clock.mjs",import.meta.url))).href;
     const lastFixDay=cold.state.monitoring.variants_state.v3.d,nextFix=(lastFixDay+1)*DAY+6.5*H,t0=Date.now();
     // Часы идут: каждый следующий прогон сценария чуть позже предыдущего, но в тех же сутках фикса.
-    const atFix=()=>({SHIFT_CLOCK_HOURS:String((nextFix-t0)/H),NODE_OPTIONS:`${process.env.NODE_OPTIONS||""} --import=${shiftModule}`.trim()});
+    // Сдвиг — к уже сдвинутым часам набора: под прогоном check со сдвигом (collector-shift-clock) t0 сдвинут,
+    // а переменная SHIFT_CLOCK_HOURS у дочернего процесса одна; без суммы его часы уезжали в прошлое
+    // относительно холодного старта, и фикс сценария не наступал (13.12.2026: красный check со сдвигом).
+    const atFix=()=>({SHIFT_CLOCK_HOURS:String((Number(process.env.SHIFT_CLOCK_HOURS)||0)+(nextFix-t0)/H),NODE_OPTIONS:`${process.env.NODE_OPTIONS||""} --import=${shiftModule}`.trim()});
     assert.ok(nextFix>t0,"фикс сценария — в будущем относительно настоящих часов");
     const now=cold.pub,liveNow=now.regime_meta.strategic,otherCandidate=liveNow.candidate==="defensive"?"transition":"defensive";
     assert.ok(liveNow.fix&&typeof liveNow.fix_at==="string","холодный старт оставляет снимок фикса в состоянии режима");

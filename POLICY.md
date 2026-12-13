@@ -186,6 +186,34 @@ since April carried a confirmation that the balance did not support, none the ot
 state of 2026-11-09 the family moves 0 → −0.5 and the target stays 20%. When the provider recomputes
 history again the identity holds and the repair becomes a no-op.
 
+**Data repair, 2026-12-13: exchange migration days (Coin Metrics).** After the US warning on
+cryptography, exchanges move their coins to new one-time addresses (Coinbase from 2026-12-04, Binance in
+batches from 12-05, Upbit on 12-10). The provider's labelling does not know the new addresses yet and books
+the move as flow: on 2026-12-10 and 12-11 the net flow is −206k and −187k BTC (outflow 232k and 217k; an
+ordinary day stays within ±12k), the balance −184k and −177k; 12-12 is a move back, +87k (inflow 96k,
+outflow 9k). Flow and balance agree with each other, so `repairExchangeFlowsV1` cannot see it.
+Proof-of-reserve wallets of Binance, OKX, Bitfinex and Bybit (DefiLlama) lost 15k BTC over 12-09…12-12,
+the Coin Metrics balance 294k; Glassnode puts the true net outflow since 12-05 at about 28k (the repaired
+series: 32k). The family read +2 ("shrinking"): 7-day
+netflow −337k BTC, 90-day reserve −8.6%. The collector now reads the packet without migration days
+(`neutralizeExchangeMigrationsV1`, outside the lock, before `repairExchangeFlowsV1`): a day whose net flow
+is at least 0.65 of the gross turnover (inflow + outflow) and at least 30,000 BTC is a migration day; its
+net flow and its balance change count as zero (the larger side is set to the smaller one, the balance
+from that day on is shifted by the removed change). The threshold sits on a plateau: any share from 0.55
+to 0.76 with any floor from 0 to 87k marks the same three days in the collector's five years; outside the
+migration the largest share is 0.546 (2022-11-18, after FTX); March 2020 stays at or below 0.18. The floor
+is the 99th percentile of the daily |net flow| over five years. Over the whole series since 2011 the rule
+also marks only 2012-02-14/15 and 2012-03-01 — the same kind of move out and back. The accumulated shift is
+the balance the provider has not labelled yet; when it labels the new addresses the balance jumps back, a
+relabelling jump (gap above 10,000 BTC, flow kept as measured) towards that shift, and the jump is netted
+against it until it is used up. A balance day that moved by 30,000 BTC or more is held back until both of
+its flows are published. A data warning (`exchange_migration_days`) lists the days while they are within
+90 days. The scoring code, its lock digests and `policy_hash` are unchanged; the raw packet, its vintage
+hashes and the flow–balance mismatch warning are unchanged. Like the 2026-11-09 repair it can change the
+target, so it ships only with the owner's approval. On the recorded live packet of 2026-12-13 (a daily fix)
+the family moves +2 → +0.5, the demand block −12.5 → −31.25 (adverse band), recovery confirmations stay
+1/3 and the target stays 40% (capitulation floor).
+
 ## Forward/OOS evidence and pre-declared review
 
 The live snapshot stores an append-only, hash-chained decision log and daily as-collected evidence.

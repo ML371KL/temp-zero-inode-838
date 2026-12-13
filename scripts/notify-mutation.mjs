@@ -213,6 +213,13 @@ const MUTATIONS = [
     guard: /смена метода у суточной карточки — не скачок показателя/ },
   { id: "4-drift-смена-метода-без-новой-базы", find: "  shownSeen = seedShown(shownSeen, panel, now, prev?.indicators);", put: "  shownSeen = seedShown(shownSeen, panel, now);",
     guard: /смена метода у суточной карточки — не скачок показателя/ },
+  // 13.12.2026: смена метода у голосующей карточки (сутки переезда бирж) и граница с уходом на резерв.
+  { id: "4-смена-метода-только-у-drift", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));",
+    put: "    const methodMoved = !!(dict.drift && was?.source && i.source && was.source !== i.source);",
+    guard: /переезд бирж: смена метода у голосующей карточки/ },
+  { id: "4-резервный-поставщик-как-смена-метода", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));",
+    put: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source);",
+    guard: /уход на резервного поставщика со сменой подписи/ },
   // --- п. 5–10 ---
   { id: "5-порог-пересчёта-с-границей-масштаба", find: "    if ((Math.abs(newV - oldV) / top) * 100 < REVISION_MIN_PCT) { out.dust++; continue; }", put: "    if ((Math.abs(newV - oldV) / scale) * 100 < REVISION_MIN_PCT) { out.dust++; continue; }",
     guard: /порог пересчёта считается от величины точки и у ряда с малыми числами/ },

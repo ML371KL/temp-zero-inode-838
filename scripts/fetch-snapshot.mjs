@@ -1464,6 +1464,95 @@ function repairExchangeFlowsV1(by){
   const patch=(rows,fixed)=>rows.map(p=>fixed.has(dayKey(p.t))?{t:p.t,v:fixed.get(dayKey(p.t))}:p);
   return{data:{...by,FlowInExNtv:patch(inflow,fixedIn),FlowOutExNtv:patch(outflow,fixedOut)},summary};
 }
+// СУТКИ ПЕРЕЕЗДА БИРЖ НА НОВЫЕ АДРЕСА (13.12.2026). После предупреждения властей США о криптографии биржи
+// перекладывают монеты на новые одноразовые адреса: Coinbase с 04.12, Binance пачками с 05.12, Upbit 10.12.
+// Разметка Coin Metrics новых адресов ещё не знает и видит перекладку как отток: 10.12 и 11.12.2026 чистый
+// поток −206 и −187 тыс. BTC при оттоке 232 и 217 тыс. (обычные сутки — до ±12 тыс.), остаток −184 и −177
+// тыс.; 12.12 — обратное движение, +87 тыс. (приток 96 тыс. при оттоке 9 тыс.). Поток и остаток здесь
+// согласны между собой, поэтому repairExchangeFlowsV1 переезда не видит. Резервы Binance, OKX, Bitfinex и
+// Bybit (DefiLlama) за 09–12.12 — −15 тыс. BTC при −294 тыс. у остатка Coin Metrics; Glassnode оценивает
+// настоящий чистый отток с 05.12 примерно в 28 тыс., исправленный ряд за 05–12.12 даёт −32 тыс. Без правки
+// семья «Биржевое предложение» с 10.12 давала +2 («сокращается»): netflow 7д −337 тыс. BTC, резерв 90д −8,6 %.
+//
+// Признак суток переезда — односторонний поток: |приток − отток| не меньше CM_MIGRATION_SHARE валового
+// оборота (приток + отток) и не меньше CM_MIGRATION_MIN_BTC. В обычные сутки и в дни стресса монеты идут на
+// биржи и с бирж одновременно: за 5 лет окна сборщика наибольшая доля чистого потока в обороте вне переезда —
+// 0,546 (18.11.2022, после FTX), у суток переезда — 0,80 / 0,76 / 0,83. Порог стоит на плато: любая доля от
+// 0,55 до 0,76 при любом нижнем пределе от 0 до 87 тыс. отмечает за 5 лет те же трое суток, 10–12.12.2026;
+// 0,65 — середина плато. Нижний предел — 99-й перцентиль |чистого потока| за 5 лет (29,6 тыс.): без него
+// односторонними выглядят крошечные сутки 2011 года с оборотом в сотни BTC. По всей истории ряда с 2011 года
+// правило отмечает ещё только 14–15.02.2012 (+158 и −148 тыс.) и 01.03.2012 (−41 тыс.) — такую же перекладку
+// туда и обратно. Март 2020 (доля не выше 0,18), ноябрь 2022 (не выше 0,55) и 03–05.12.2026 (не выше 0,18) не
+// задеты.
+//
+// Правка: в сутках переезда чистый поток — ноль (бо́льшая сторона приравнивается к меньшей), изменение
+// остатка — тоже ноль: остаток с этих суток сдвигается на снятое изменение. Накопленный сдвиг — монеты,
+// которых поставщик ещё не опознал. Когда он опознает новые адреса, остаток прыгнет обратно скачком
+// переразметки — разрыв потока и остатка больше CM_RELABEL_JUMP_BTC, поток в такие сутки и так остаётся
+// измеренным (repairExchangeFlowsV1); скачок в сторону неопознанного остатка гасится им, пока тот не
+// исчерпан. Обратная перекладка потоком (как 12.12) сама отмечается сутками переезда. Если поставщик
+// пересчитает историю, сутки переезда уйдут из ряда, и правка станет тождественной.
+//
+// Остаток за последние сутки, сдвинувшийся не меньше чем на CM_MIGRATION_MIN_BTC, придерживается, пока за
+// эти сутки нет обоих потоков (поставщик выкладывает метрики с разницей в минуты): сутки нечем проверить, и
+// скачок остатка на такт-другой качал бы 90-дневную ногу.
+//
+// Как и repairExchangeFlowsV1, правка делается при чтении (cmSeries) вне POLICY-LOCK: сырой пакет, хэши
+// винтажей и сверка потоков с остатком видят то, что отдал поставщик; правило семьи прежнее, исправлен вход.
+const CM_MIGRATION_SHARE=0.65,CM_MIGRATION_MIN_BTC=30000,CM_MIGRATION_WARN_DAYS=90;
+function neutralizeExchangeMigrationsV1(by){
+  const summary={days:[],returns:[],unlabelled_btc:0,held_back_day:null};
+  if(!by||typeof by!=="object")return{data:by,summary};
+  let supply=series(by.SplyExNtv||[]);
+  const inflow=series(by.FlowInExNtv||[]),outflow=series(by.FlowOutExNtv||[]);
+  // Без ряда остатка или без потоков сутки переезда не распознать: ряды идут как есть.
+  if(!supply.length||!inflow.length||!outflow.length)return{data:by,summary};
+  const inBy=new Map(inflow.map(p=>[dayKey(p.t),p.v])),outBy=new Map(outflow.map(p=>[dayKey(p.t),p.v]));
+  const tail=supply.at(-1),before=supply.at(-2);
+  if(before&&tail.t-before.t===DAY&&!(inBy.has(dayKey(tail.t))&&outBy.has(dayKey(tail.t)))&&Math.abs(tail.v-before.v)>=CM_MIGRATION_MIN_BTC){
+    summary.held_back_day=dayKey(tail.t);supply=supply.slice(0,-1);
+  }
+  let shift=0;const fixedIn=new Map(),fixedOut=new Map(),fixedSupply=[];
+  for(let k=0;k<supply.length;k++){
+    const p=supply[k],prev=supply[k-1],d=dayKey(p.t),i=inBy.get(d),o=outBy.get(d);
+    if(prev&&p.t-prev.t===DAY&&finite(i)&&finite(o)){
+      const change=p.v-prev.v,net=i-o;
+      if(Math.abs(net)>=CM_MIGRATION_MIN_BTC&&Math.abs(net)>=CM_MIGRATION_SHARE*(i+o)){
+        shift-=change;
+        if(net<0)fixedOut.set(d,i);else fixedIn.set(d,o);
+        summary.days.push({day:d,netflow_btc:Math.round(net),supply_change_btc:Math.round(change)});
+      }else if(shift!==0){
+        // Скачок переразметки: остаток сдвинулся сверх потока. В сторону неопознанного остатка — возврат.
+        const jump=change-net;
+        if(Math.abs(jump)>CM_RELABEL_JUMP_BTC&&Math.sign(jump)===Math.sign(shift)){
+          const absorbed=Math.sign(shift)*Math.min(Math.abs(jump),Math.abs(shift));
+          shift-=absorbed;
+          summary.returns.push({day:d,absorbed_btc:Math.round(absorbed)});
+        }
+      }
+    }
+    fixedSupply.push(shift?{t:p.t,v:p.v+shift}:p);
+  }
+  summary.unlabelled_btc=Math.round(shift);
+  if(!summary.days.length&&!summary.held_back_day)return{data:by,summary};
+  const patch=(rows,fixed)=>rows.map(p=>fixed.has(dayKey(p.t))?{t:p.t,v:fixed.get(dayKey(p.t))}:p);
+  return{data:{...by,SplyExNtv:fixedSupply,FlowInExNtv:patch(inflow,fixedIn),FlowOutExNtv:patch(outflow,fixedOut)},summary};
+}
+// Предупреждение данных о сутках переезда — пока они (или погашенный скачок возврата) лежат в окне самой
+// длинной ноги семьи, 90 дней остатка: по ним считаются обе ноги и месячная карточка.
+const ruDate=d=>`${d.slice(8,10)}.${d.slice(5,7)}.${d.slice(0,4)}`;
+const signedThousands=v=>`${Number(v)<0?"−":"+"}${ruThousands(v)}`;
+function exchangeMigrationWarning(summary,now=NOW){
+  const recent=rows=>(rows||[]).filter(x=>Date.parse(x.day+"T00:00:00Z")>=now-CM_MIGRATION_WARN_DAYS*DAY);
+  const days=recent(summary?.days),back=recent(summary?.returns);
+  if(!days.length&&!back.length)return null;
+  const parts=[];
+  if(days.length)parts.push(`Сутки переезда бирж на новые адреса — ${days.slice(-4).map(x=>`${ruDate(x.day)} (${signedThousands(x.netflow_btc)} BTC)`).join(", ")}${days.length>4?` и ещё ${days.length-4}`:""}: Coin Metrics принял перекладку монет за поток, панель не считает эти сутки ни потоком, ни изменением остатка`);
+  if(back.length)parts.push(`${days.length?"с":"С"}качок остатка ${back.slice(-3).map(x=>`${ruDate(x.day)} (${signedThousands(x.absorbed_btc)} BTC)`).join(", ")} принят за опознание монет переезда`);
+  if(finite(summary?.unlabelled_btc)&&Math.abs(summary.unlabelled_btc)>=1000)parts.push(`не опознано поставщиком ${ruThousands(summary.unlabelled_btc)} BTC`);
+  return{source:"coinmetrics",code:"exchange_migration_days",value:days.length,threshold:CM_MIGRATION_SHARE*100,unit:"% оборота суток",
+    text:parts.join("; "),affects:["exchange_supply","exchange_netflow_30d"]};
+}
 // Восстановленный вид пакета запоминается на сам объект пакета: один расчёт на такт, а подмена пакета
 // (новый сбор, резерв из кэша, тест) сама даёт новый расчёт.
 const cmRepairMemo=new WeakMap();
@@ -1529,10 +1618,15 @@ function dailyCloseRepairWarning(repaired,now=NOW){
     text:`Дневная свеча Coinbase расходится с Bitstamp и Kraken больше чем на 0,5 % — взята медиана площадок: ${last3.join(", ")}${recent.length>3?` и ещё ${recent.length-3}`:""}`,
     affects:["trend_regime","realized_volatility","volume_confirmation","drawdown"]};
 }
+// Порядок: сначала сутки переезда (поток и остаток в них согласны, восстанавливать нечего), затем
+// восстановление потоков по остатку — оно видит остаток уже без переезда.
 function cmRepaired(){
   const by=data("coinmetrics");
-  if(!by||typeof by!=="object")return{data:by,summary:null};
-  if(!cmRepairMemo.has(by))cmRepairMemo.set(by,repairExchangeFlowsV1(by));
+  if(!by||typeof by!=="object")return{data:by,summary:null,migration:null};
+  if(!cmRepairMemo.has(by)){
+    const migration=neutralizeExchangeMigrationsV1(by),repaired=repairExchangeFlowsV1(migration.data);
+    cmRepairMemo.set(by,{...repaired,migration:migration.summary});
+  }
   return cmRepairMemo.get(by);
 }
 // Суточный поток после восстановления — вход недельной ноги теневого кандидата v3.
@@ -1856,7 +1950,23 @@ function presentExchangeNetflow30d(metrics){
   m.value_num=nf30;
   m.value=`${nf30>=0?"+":""}${formatCompact(nf30,0)} BTC`;
   m.series=change.slice(-180);
-  m.source="Coin Metrics · остаток бирж";
+  // Подпись сменилась 13.12.2026: остаток читается без суток переезда бирж (neutralizeExchangeMigrationsV1).
+  m.source=EXCHANGE_NETFLOW_30D_SOURCE;
+  return metrics;
+}
+// Подписи источника у двух карточек семьи «Биржевое предложение» с 13.12.2026, когда сутки переезда бирж на
+// новые адреса перестали считаться потоком и изменением остатка. Смена подписи — сигнал боту уведомлений:
+// ряд и значение пересчитаны сменой метода, а не пересмотром данных поставщика (как подпись месячной
+// карточки 09.11.2026). Подписи постоянные — и при пустом списке суток переезда: переключение туда-обратно
+// рассылало бы смену метода на каждом пересчёте.
+const EXCHANGE_SUPPLY_SOURCE="Coin Metrics · без суток переезда бирж",EXCHANGE_NETFLOW_30D_SOURCE="Coin Metrics · остаток бирж без суток переезда";
+// Карточка семьи создаётся в POLICY-LOCK; здесь меняются только подпись источника и пояснение — балл,
+// значение и ряд посчитаны секцией по рядам cmSeries, уже без суток переезда.
+function presentExchangeSupplyV1(metrics){
+  const m=metrics.find(x=>x?.id==="exchange_supply");
+  if(!m)return metrics;
+  m.source=EXCHANGE_SUPPLY_SOURCE;
+  if(typeof m.note==="string"&&!m.note.includes("Сутки переезда"))m.note+=` Сутки переезда бирж на новые адреса (чистый поток не меньше ${Math.round(CM_MIGRATION_SHARE*100)} % оборота суток и не меньше ${CM_MIGRATION_MIN_BTC/1000} тыс. BTC) не считаются ни потоком, ни изменением остатка: Coin Metrics принимает такую перекладку монет за отток или приток.`;
   return metrics;
 }
 // СЕМЬЯ «ЦЕНА × OI» В МОНЕТАХ (выпуск 2.16.0; правило — scoreOiQualityV3 набора v3 ревизии 2). Запертая секция
@@ -2622,9 +2732,10 @@ function annotateEtfLegOutagesV1(legs,previousLegs,now){
     return{...leg,since:finite(t)&&t<=now?iso(t):iso(now)};
   });
 }
-function buildDataWarningsV1({closeRepairs=null,etfIssuerCheck=null,etfLegs=null,flowSupplyCheck=null,now=NOW}={}){
-  const out=[],mismatch=exchangeFlowSupplyWarning(flowSupplyCheck),closes=dailyCloseRepairWarning(closeRepairs,now),issuer=etfIssuerWarningV1(etfIssuerCheck);
+function buildDataWarningsV1({closeRepairs=null,etfIssuerCheck=null,etfLegs=null,flowSupplyCheck=null,exchangeMigration=null,now=NOW}={}){
+  const out=[],mismatch=exchangeFlowSupplyWarning(flowSupplyCheck),migration=exchangeMigrationWarning(exchangeMigration,now),closes=dailyCloseRepairWarning(closeRepairs,now),issuer=etfIssuerWarningV1(etfIssuerCheck);
   if(mismatch)out.push(mismatch);
+  if(migration)out.push(migration);
   if(closes)out.push(closes);
   if(issuer)out.push(issuer);
   if(Array.isArray(etfLegs)&&etfLegs.length){
@@ -2698,7 +2809,7 @@ function compute(){
   // vote, поэтому порядок и состав решающего контура не меняются.
   const votingMetrics=buildMetrics(),shadowMetrics=buildShadowMetrics();
   // Выпуск 2.16.0: «цена × OI» — в монетах (правило набора v3, ревизия 2); подпись ветки CFTC — по её причине.
-  const metrics=relabelCftcBranchV3(presentOiInCoinsV3(presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics])))),blocks={};
+  const metrics=relabelCftcBranchV3(presentOiInCoinsV3(presentExchangeSupplyV1(presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics]))))),blocks={};
   for(const [k,b] of Object.entries(BLOCKS))blocks[k]={...b,strategic:familyStats(metrics,k,"strategic"),tactical:familyStats(metrics,k,"tactical")};
   const {detectors,hardOverride}=buildDetectors(metrics);
   // АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (ревизия 2, выпуск 2.16.0). Условие — замок market_integrity_v1 как есть:
@@ -2796,7 +2907,7 @@ function compute(){
   const etfIssuerCheck=optional("etf_issuer_check",()=>datasets.etf?.issuer?.funds&&!String(datasets.etf?.source||"").startsWith("Эмитенты")?etfIssuerCheckV1({canon:series(data("etf")||[]),funds:datasets.etf.issuer.funds,price:marketSeries("price")}):null);
   if(etfIssuerCheck&&Array.isArray(sourceStates.etf?.legs))sourceStates.etf.legs=sourceStates.etf.legs.map(l=>l?.name===ETF_ISSUER_LEG?{...l,check:etfIssuerCheck}:l);
   if(sourceStates.etf?.legs!==undefined&&optional("etf_legs",()=>sourceStates.etf.legs)===null)delete sourceStates.etf.legs;
-  const dataWarnings=optional("data_warnings",()=>buildDataWarningsV1({closeRepairs:marketRepaired().repaired,etfIssuerCheck,etfLegs:sourceStates.etf?.legs,flowSupplyCheck:datasets.coinmetrics?.flow_supply_check??exchangeFlowSupplyCheck(data("coinmetrics"))}));
+  const dataWarnings=optional("data_warnings",()=>buildDataWarningsV1({closeRepairs:marketRepaired().repaired,etfIssuerCheck,etfLegs:sourceStates.etf?.legs,flowSupplyCheck:datasets.coinmetrics?.flow_supply_check??exchangeFlowSupplyCheck(data("coinmetrics")),exchangeMigration:cmRepaired().migration}));
   const variantInputs=optional("variant_inputs",()=>buildVariantInputsV1({price,hardOverride,hardV3:integrityLive.hard,regime:regimeV1,regimeMeta:regimeMetaV1,candidates,decision:decisionV1,metrics,blocks,detectors,
     series:{hashrate:netSeries("hashrate"),difficulty:netSeries("difficulty"),exchange_supply:cmSeries("SplyExNtv"),exchange_netflow:cmNetflowSeries(),price_daily:marketSeries("price"),mvrv:mvrvV1,mvrv_deep:series(data("mvrv_deep")||[])},
     observedAt:{mvrv:mvrvV1.length?iso(last(mvrvV1).t):null,coinmetrics:obs("coinmetrics"),etf:obs("etf"),network:obs("network"),market:obs("market"),mvrv_deep:obs("mvrv_deep")}}));
@@ -2897,7 +3008,8 @@ export { fetchBitviewDaily, relabelMvrvFallback, FRED_SERIES, ETF_BLOCK_MIRRORS,
   // Для воспроизведения эпизодов на настоящем счёте: тест подставляет наборы данных и зовёт ту самую
   // buildMetrics, что стоит под замком, а не её копию (scripts/collector-etf-episode.mjs).
   buildMetrics, datasets as collectorDatasets,
-  exchangeFlowSupplyCheck, exchangeFlowSupplyWarning, CM_FLOW_SUPPLY_TOLERANCE_BTC, repairExchangeFlowsV1, CM_FLOW_REPAIR_MIN_BTC, CM_RELABEL_JUMP_BTC, presentExchangeNetflow30d, cmNetflowSeries, fetchMvrvDeep, UNCHANGED, MVRV_DEEP_MIN_POINTS, validateMvrvDeep,
+  exchangeFlowSupplyCheck, exchangeFlowSupplyWarning, CM_FLOW_SUPPLY_TOLERANCE_BTC, repairExchangeFlowsV1, CM_FLOW_REPAIR_MIN_BTC, CM_RELABEL_JUMP_BTC, presentExchangeNetflow30d, cmNetflowSeries,
+  neutralizeExchangeMigrationsV1, exchangeMigrationWarning, presentExchangeSupplyV1, CM_MIGRATION_SHARE, CM_MIGRATION_MIN_BTC, CM_MIGRATION_WARN_DAYS, EXCHANGE_SUPPLY_SOURCE, EXCHANGE_NETFLOW_30D_SOURCE, fetchMvrvDeep, UNCHANGED, MVRV_DEEP_MIN_POINTS, validateMvrvDeep,
   buildRegimeBirthV1, buildTickDiffV1, buildValuationLevelsV1, addDeepValuationLevelsV3, mvrvLevelAt, buildDataWarningsV1, annotateEtfLegOutagesV1, ETF_REDUNDANCY_CONFIRM_MS, buildVariantInputsV1, VALUATION_LEVELS,
   collect, compute, monitorCallArguments, fetchCoinMetrics };
 

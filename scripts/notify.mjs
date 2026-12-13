@@ -2502,7 +2502,12 @@ function diff(prevState, panel) {
     // Смена метода, а не новость о значении (09.11.2026: месячный приток на биржи стал считаться по
     // остатку — −61 → +33 тыс. BTC при тех же данных): у карточки с пометкой drift сменилась подпись
     // источника. Строка «было → стало» не идёт, а база показанного переписывается в seedShown.
-    const methodMoved = !!(dict.drift && was?.source && i.source && was.source !== i.source);
+    // 13.12.2026 то же для голосующей карточки «Запас биткоинов на биржах»: сутки переезда бирж на новые
+    // адреса перестали считаться потоком, и «сокращается → сбалансировано» при тех же данных ушло бы
+    // строкой «обновление данных». Смена метода у карточки без пометки drift — подпись сменилась, а
+    // поставщик ни одного набора данных в этом такте не сменился: уход на резервный источник (новый
+    // поставщик — новые данные) по-прежнему идёт строкой.
+    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));
     const unseen = !methodMoved && !!seen && hasValue(seen.v) && seen.v !== fmtValue(i);
     if (i.scheduled && !dict.quiet && !methodMoved && ((changed && (dateAdvanced || (sameDate && i.updates && !dict.drift))) || (dateAdvanced && unseen))) {
       releaseGroups.push({ i, was, update: !dateAdvanced });

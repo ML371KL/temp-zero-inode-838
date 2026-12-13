@@ -7,10 +7,11 @@ import {
   quoteDispersion, convertDailyUsdFlowsToBtc, estimatedSupply, normalizeToContract, crossCheck, SERIES_CONTRACT, validateMarket, parseCoinbaseCandles, parseBitstampOhlc, parseMempoolHashrate, parseFredCsv, request,
   closedDaysOnly, krakenDatedBasis, oiPurgeWindow,
   updateCanonRegistry, carryCanonDays, ETF_CANON_HOLD_TTL, ETF_CANON_HOLD_MAX_DAYS, ETF_CANON_REGISTRY_TTL, ETF_LEG_NAMES, parseEtfFlowJson,
-  exchangeFlowSupplyCheck, exchangeFlowSupplyWarning, CM_FLOW_SUPPLY_TOLERANCE_BTC, repairExchangeFlowsV1, CM_FLOW_REPAIR_MIN_BTC, CM_RELABEL_JUMP_BTC, presentExchangeNetflow30d, cmNetflowSeries, collectorDatasets, validateMvrvDeep, MVRV_DEEP_MIN_POINTS,
+  exchangeFlowSupplyCheck, exchangeFlowSupplyWarning, CM_FLOW_SUPPLY_TOLERANCE_BTC, repairExchangeFlowsV1, CM_FLOW_REPAIR_MIN_BTC, CM_RELABEL_JUMP_BTC, presentExchangeNetflow30d, cmNetflowSeries, collectorDatasets,
+  neutralizeExchangeMigrationsV1, exchangeMigrationWarning, presentExchangeSupplyV1, CM_MIGRATION_SHARE, CM_MIGRATION_MIN_BTC, CM_MIGRATION_WARN_DAYS, EXCHANGE_SUPPLY_SOURCE, EXCHANGE_NETFLOW_30D_SOURCE, buildMetrics, validateMvrvDeep, MVRV_DEEP_MIN_POINTS,
   buildRegimeBirthV1, buildTickDiffV1, buildValuationLevelsV1, mvrvLevelAt, buildDataWarningsV1, annotateEtfLegOutagesV1, ETF_REDUNDANCY_CONFIRM_MS, buildVariantInputsV1, VALUATION_LEVELS, addDeepValuationLevelsV3
 } from "./fetch-snapshot.mjs";
-import { mvrvDeepPercentileV3, scoreValuationV3 } from "../docs/policy-v3-candidate.mjs";
+import { mvrvDeepPercentileV3, scoreValuationV3, scoreExchangeSupplyV3 } from "../docs/policy-v3-candidate.mjs";
 import { boundedPublicHistoryV1, compactHistoryEntryV1, publicHistoryEntryV1, HISTORY_MAX_ROWS, jsonBytesV1, projectedPublicSnapshotBytesV1, PUBLIC_SNAPSHOT_MAX_BYTES,
   optionalFieldProblemsV1, optionalSnapshotProblemsV1, optionalSnapshotBytesV1, OPTIONAL_FIELD_MAX_BYTES } from "./public-snapshot-contract.mjs";
 
@@ -1008,7 +1009,8 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
       const card=[{id:"exchange_netflow_30d",value_num:-95122,value:"-95 тыс. BTC",source:"coinmetrics",series:[]}];
       presentExchangeNetflow30d(card);
       ok(Math.abs(card[0].value_num-(-33396.90))<0.01,`месячная карточка — изменение остатка: ${card[0].value_num}`);
-      eq([card[0].value,card[0].source],["-33 тыс. BTC","Coin Metrics · остаток бирж"],"значение и подпись источника карточки");
+      eq([card[0].value,card[0].source],["-33 тыс. BTC",EXCHANGE_NETFLOW_30D_SOURCE],"значение и подпись источника карточки");
+      eq(EXCHANGE_NETFLOW_30D_SOURCE,"Coin Metrics · остаток бирж без суток переезда","подпись месячной карточки с 13.12.2026 — смена метода для бота");
       collectorDatasets.coinmetrics={data:pack(honest)};
       ok(cmNetflowSeries().every((p,i)=>Math.abs(p.v-(honest[i][1]-honest[i][2]))<1e-9),"новый пакет — новый расчёт, согласованные потоки как есть");
     }finally{collectorDatasets.coinmetrics=saved;}
@@ -1021,6 +1023,122 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
   const holed=pack(real);holed.FlowOutExNtv=holed.FlowOutExNtv.filter(x=>x.t!==t("2026-09-25"));
   eq(exchangeFlowSupplyCheck(holed),null,"пропущенный день потока обнуляет сверку, а не превращается в разрыв");
   eq([exchangeFlowSupplyCheck(null),exchangeFlowSupplyCheck({}),exchangeFlowSupplyCheck({SplyExNtv:[]})],[null,null,null],"пустой пакет — нет измерения");
+
+  // СУТКИ ПЕРЕЕЗДА БИРЖ НА НОВЫЕ АДРЕСА (13.12.2026). Настоящие сутки Coin Metrics 02–12.12.2026: обвал
+  // 03–04.12 (валовой приток 92–98 тыс.), переезд 10–11.12, обратное движение 12.12.
+  {
+    const dec=[
+      ["2026-12-02",21728.4091,16799.5445,2732605.1058],["2026-12-03",98270.2046,78003.5024,2753084.6485],["2026-12-04",91853.0901,64331.5531,2781387.7159],
+      ["2026-12-05",80005.683,81688.2907,2780799.4672],["2026-12-06",24172.9699,28850.3983,2776122.0388],["2026-12-07",41441.2374,51796.6616,2766400.4384],
+      ["2026-12-08",43648.3764,40346.7477,2769854.6663],["2026-12-09",35943.0234,56446.0607,2749498.277],["2026-12-10",26186.964,232317.9626,2565011.4802],
+      ["2026-12-11",29349.6246,216557.153,2388469.329],["2026-12-12",95931.9618,8658.3019,2475915.4714]];
+    eq([CM_MIGRATION_SHARE,CM_MIGRATION_MIN_BTC,CM_MIGRATION_WARN_DAYS],[0.65,30000,90],"пороги суток переезда");
+    const raw=pack(dec),before=JSON.stringify(raw),mig=neutralizeExchangeMigrationsV1(raw);
+    eq(JSON.stringify(raw),before,"сырой пакет не меняется — правится копия");
+    eq(mig.summary.days,[{day:"2026-12-10",netflow_btc:-206131,supply_change_btc:-184487},{day:"2026-12-11",netflow_btc:-187208,supply_change_btc:-176542},{day:"2026-12-12",netflow_btc:87274,supply_change_btc:87446}],"отмечены ровно 10–12.12, обвал 03–05.12 не задет");
+    eq([mig.summary.unlabelled_btc,mig.summary.returns,mig.summary.held_back_day],[273583,[],null],"неопознанный остаток — снятое изменение остатка за трое суток");
+    const at=(rows,d)=>rows.find(p=>p.t===t(d))?.v,net=(by,d)=>at(by.FlowInExNtv,d)-at(by.FlowOutExNtv,d),dS=(by,d)=>at(by.SplyExNtv,d)-at(by.SplyExNtv,dayKeyPrev(d));
+    function dayKeyPrev(d){return new Date(t(d)-D).toISOString().slice(0,10);}
+    for(const d of ["2026-12-10","2026-12-11","2026-12-12"])eq([net(mig.data,d),dS(mig.data,d)],[0,0],`${d}: ни потока, ни изменения остатка`);
+    eq([at(mig.data.FlowInExNtv,"2026-12-10"),at(mig.data.FlowOutExNtv,"2026-12-10"),at(mig.data.FlowInExNtv,"2026-12-12"),at(mig.data.FlowOutExNtv,"2026-12-12")],[26186.964,26186.964,8658.3019,8658.3019],"бо́льшая сторона приравнивается к меньшей");
+    for(const d of ["2026-12-03","2026-12-04","2026-12-05","2026-12-09"])eq([net(mig.data,d),dS(mig.data,d)],[net(raw,d),dS(raw,d)],`${d}: обычные сутки как есть`);
+    ok(Math.abs(at(mig.data.SplyExNtv,"2026-12-12")-at(raw.SplyExNtv,"2026-12-09"))<1e-6,"остаток после переезда — на уровне 09.12");
+    // Восстановление по остатку идёт после: в сутках переезда разрыва уже нет, переразметкой они не числятся.
+    eq(repairExchangeFlowsV1(raw).summary.relabel_days.map(x=>x.day),["2026-12-10","2026-12-11"],"без правки 10–11.12 — «переразметка» с разрывом 21,6 и 10,7 тыс.");
+    const fixed=repairExchangeFlowsV1(mig.data);
+    eq(fixed.summary.relabel_days,[],"после правки переразметки нет");
+    const week=by=>["2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11","2026-12-12"].reduce((s,d)=>s+net(by,d),0);
+    ok(week(repairExchangeFlowsV1(raw).data)<-330000&&Math.abs(week(fixed.data)-(-31301))<2,`netflow 7д: ${Math.round(week(repairExchangeFlowsV1(raw).data))} → ${Math.round(week(fixed.data))} BTC`);
+    // Настоящие дни стресса — ни одних суток переезда: 12.03.2020, 09.05.2022, 04.11.2022, 18.11.2022 (наибольшая
+    // доля чистого потока за 5 лет вне переезда — 0,546), 16.07.2024.
+    const stress=[["2020-03-11",36342,31880,3051023.9716],["2020-03-12",164266.856,120730.11,3094560.9716],["2022-05-09",149767.8257,65464.5714,3125256.4928],["2022-11-04",123401.354,48133.045,3069673.6908],["2022-11-18",124591.1624,36554.9711,2906754.9587],["2024-07-16",68848.8722,24939.5235,3079998.338]];
+    for(const r of stress.slice(1)){const prev=[dayKeyPrev(r[0]),0,0,r[3]-(r[1]-r[2])],by=pack([prev,r]);eq(neutralizeExchangeMigrationsV1(by).summary.days,[],`${r[0]}: доля ${(Math.abs(r[1]-r[2])/(r[1]+r[2])).toFixed(3)} — не переезд`);}
+    // Границы порога: доля и нижний предел включительно.
+    const one=(i,o)=>pack([["2026-12-01",0,0,1_000_000],["2026-12-02",i,o,1_000_000+i-o]]);
+    eq(neutralizeExchangeMigrationsV1(one(0.175*60000,0.825*60000)).summary.days.length,1,"доля ровно 0,65 — переезд");
+    eq(neutralizeExchangeMigrationsV1(one(0.176*60000,0.824*60000)).summary.days.length,0,"доля 0,648 — нет");
+    eq(neutralizeExchangeMigrationsV1(one(0,30000)).summary.days.length,1,"чистый поток ровно 30 тыс. — переезд");
+    eq(neutralizeExchangeMigrationsV1(one(0,29999)).summary.days.length,0,"меньше нижнего предела — нет (крошечные сутки 2011 года)");
+    // Пустые и неполные пакеты.
+    eq([neutralizeExchangeMigrationsV1(null).data,neutralizeExchangeMigrationsV1({}).summary.days],[null,[]],"пустой пакет не роняет");
+    const noFlows={SplyExNtv:raw.SplyExNtv};ok(neutralizeExchangeMigrationsV1(noFlows).data===noFlows,"без потоков переезд не распознать — ряды как есть");
+    const quiet=pack(dec.slice(0,8));ok(neutralizeExchangeMigrationsV1(quiet).data===quiet,"без суток переезда пакет возвращается как есть");
+    // Публикация по частям: остаток 10.12 вышел, потоков за 10.12 ещё нет (или только приток) — остаток придерживается.
+    for(const part of [{FlowInExNtv:raw.FlowInExNtv.slice(0,8),FlowOutExNtv:raw.FlowOutExNtv.slice(0,8)},{FlowInExNtv:raw.FlowInExNtv.slice(0,9),FlowOutExNtv:raw.FlowOutExNtv.slice(0,8)}]){
+      const by={...part,SplyExNtv:raw.SplyExNtv.slice(0,9)},r=neutralizeExchangeMigrationsV1(by),v=repairExchangeFlowsV1(r.data).data;
+      eq([r.summary.held_back_day,v.SplyExNtv.at(-1).t,v.FlowInExNtv.at(-1).t,v.FlowOutExNtv.at(-1).t],["2026-12-10",t("2026-12-09"),t("2026-12-09"),t("2026-12-09")],"сутки без обоих потоков ждут их выхода");
+    }
+    const smallStep={FlowInExNtv:raw.FlowInExNtv.slice(0,7),FlowOutExNtv:raw.FlowOutExNtv.slice(0,7),SplyExNtv:raw.SplyExNtv.slice(0,8)};
+    ok(neutralizeExchangeMigrationsV1(smallStep).data===smallStep,"сдвиг остатка меньше нижнего предела не придерживается (08.12: +3,5 тыс.)");
+
+    // ВОЗВРАТ. Синтетика «как в жизни» от часов: 520 суток до позавчера, приток и отток около 30 тыс. в сутки,
+    // остаток согласован с потоком. Сценарий M — биржи перекладывают монеты (двое суток оттока по 200 тыс.,
+    // сутки обратного притока 150 тыс.), через 13 суток поставщик опознаёт новые адреса: остаток прыгает на
+    // неопознанные 250 тыс. при обычном потоке. Сценарий C — тот же рынок без переезда. Семья и обе карточки
+    // обязаны совпасть в каждый такт: в сутки переезда, между ними и возвратом, в сутки возврата и после.
+    const N=520,END=Math.floor(Date.now()/D)*D-2*D,day0=END-(N-1)*D,M=[N-40,N-39],B=N-38,R=N-25;
+    let seed=1312;const rnd=()=>{seed=(1103515245*seed+12345)>>>0;return seed/4294967296;};
+    const base=Array.from({length:N},(_,k)=>({t:day0+k*D,i:30000+Math.round((rnd()-.5)*9000),o:30000+Math.round((rnd()-.5)*9000)}));
+    for(const k of [...M,B])base[k].o=base[k].i;
+    const build=({migrate=false,back=[]}={})=>{let s=2_700_000;const In=[],Out=[],Sup=[];
+      base.forEach((p,k)=>{const i=p.i+(migrate&&k===B?150_000:0),o=p.o+(migrate&&M.includes(k)?200_000:0);s+=i-o+back.filter(([day])=>day===k).reduce((a,[,v])=>a+v,0);In.push({t:p.t,v:i});Out.push({t:p.t,v:o});Sup.push({t:p.t,v:s});});
+      return{FlowInExNtv:In,FlowOutExNtv:Out,SplyExNtv:Sup};};
+    const cut=(by,k,parts=["FlowInExNtv","FlowOutExNtv","SplyExNtv"])=>Object.fromEntries(["FlowInExNtv","FlowOutExNtv","SplyExNtv"].map(id=>[id,by[id].filter((p,j)=>j<k||(j===k&&parts.includes(id)))]));
+    const saved=collectorDatasets.coinmetrics;
+    // Часы v3 — утро суток k+1 (фикс 06:00 UTC): нога не устарела, и сравнение не проходит впустую.
+    const family=(by,k)=>{
+      collectorDatasets.coinmetrics={data:by,observed_at:new Date(by.SplyExNtv.at(-1).t).toISOString()};
+      const ms=presentExchangeNetflow30d(buildMetrics()),es=ms.find(x=>x.id==="exchange_supply"),nf=ms.find(x=>x.id==="exchange_netflow_30d");
+      const view=repairExchangeFlowsV1(neutralizeExchangeMigrationsV1(by).data).data,v3=scoreExchangeSupplyV3({reserve:view.SplyExNtv,netflow:cmNetflowSeries(),now:day0+(k+1)*D+6*36e5});
+      ok(v3.score!==null,`v3 считает ногу: ${v3.reason}`);
+      return{score:es.score,delta:es.delta,month:nf.value_num,v3:[v3.score,v3.flow_change_btc,v3.flow_percentile,v3.reserve_change_pct,v3.reserve_percentile]};
+    };
+    try{
+      const C=build(),scenarios={"возврат одним скачком":[[R,250_000]],"возврат двумя скачками":[[R,120_000],[R+3,130_000]]};
+      // Без правки переезд — ложное «сокращается»: на сырых рядах (только восстановление по остатку) v3 даёт +2.
+      const rawV3=k=>{const by=cut(build({migrate:true,back:scenarios["возврат одним скачком"]}),k),v=repairExchangeFlowsV1(by).data,o=new Map(v.FlowOutExNtv.map(p=>[p.t,p.v]));return scoreExchangeSupplyV3({reserve:v.SplyExNtv,netflow:v.FlowInExNtv.filter(p=>o.has(p.t)).map(p=>({t:p.t,v:p.v-o.get(p.t)})),now:day0+(k+1)*D+6*36e5}).score;};
+      ok(rawV3(M[1])>=1&&family(cut(C,M[1]),M[1]).v3[0]<1,`фикстура осмысленна: без правки семья ${rawV3(M[1])}, без переезда ${family(cut(C,M[1]),M[1]).v3[0]}`);
+      for(const [name,back] of Object.entries(scenarios)){
+        const S=build({migrate:true,back});let checked=0;
+        for(let k=M[0]-1;k<=R+8;k++){eq(family(cut(S,k),k),family(cut(C,k),k),`${name}: такт ${new Date(day0+k*D).toISOString().slice(0,10)}`);checked++;}
+        eq(checked,R+8-M[0]+2,`${name}: проверены все сутки`);
+        const sum=neutralizeExchangeMigrationsV1(S).summary;
+        eq([sum.days.length,sum.unlabelled_btc,sum.returns.reduce((a,x)=>a+x.absorbed_btc,0)],[3,0,250000],`${name}: неопознанный остаток погашен`);
+      }
+      // Публикация по частям в сутки переезда и в сутки возврата: пока потоков нет, семья — как накануне.
+      const S=build({migrate:true,back:scenarios["возврат одним скачком"]});
+      for(const k of [M[0],R])for(const parts of [["SplyExNtv"],["SplyExNtv","FlowInExNtv"],["FlowInExNtv","FlowOutExNtv"]])
+        eq(family(cut(S,k,parts),k),family(cut(C,k-1),k),`${new Date(day0+k*D).toISOString().slice(0,10)}, вышли только ${parts.join(" и ")}: как накануне`);
+      // Скачок больше неопознанного остатка: сверх него — обычная переразметка, остаток её сохраняет.
+      const over=neutralizeExchangeMigrationsV1(build({migrate:true,back:[[R,290_000]]}));
+      eq([over.summary.returns,over.summary.unlabelled_btc],[[{day:new Date(day0+R*D).toISOString().slice(0,10),absorbed_btc:250000}],0],"гасится не больше неопознанного");
+      ok(Math.abs(over.data.SplyExNtv.at(-1).v-C.SplyExNtv.at(-1).v-40000)<1e-6,"остаток сверх него остаётся в ряду");
+      // Скачок в другую сторону (остаток убыл сверх потока) за возврат не принимается.
+      const wrong=neutralizeExchangeMigrationsV1(build({migrate:true,back:[[R,-50_000]]}));
+      eq([wrong.summary.returns,wrong.summary.unlabelled_btc],[[],250000],"скачок вниз — не опознание монет переезда");
+      // Скачок до 10 тыс. — капля разметки, её дописывает repairExchangeFlowsV1, а не возврат.
+      eq(neutralizeExchangeMigrationsV1(build({migrate:true,back:[[R,9_000]]})).summary.returns,[],"капля разметки — не возврат");
+      // Поставщик пересчитал историю: переезда в рядах нет — правка тождественна.
+      ok(neutralizeExchangeMigrationsV1(C).data===C,"после пересчёта истории поставщиком пакет как есть");
+    }finally{collectorDatasets.coinmetrics=saved;}
+
+    // Предупреждение данных: пока сутки переезда в окне 90 дней.
+    const now=t("2026-12-13")+6*36e5,w=exchangeMigrationWarning(mig.summary,now);
+    eq(w,{source:"coinmetrics",code:"exchange_migration_days",value:3,threshold:65,unit:"% оборота суток",
+      text:"Сутки переезда бирж на новые адреса — 10.12.2026 (−206,1 тыс. BTC), 11.12.2026 (−187,2 тыс. BTC), 12.12.2026 (+87,3 тыс. BTC): Coin Metrics принял перекладку монет за поток, панель не считает эти сутки ни потоком, ни изменением остатка; не опознано поставщиком 273,6 тыс. BTC",
+      affects:["exchange_supply","exchange_netflow_30d"]},"предупреждение — ровно по контракту снимка");
+    eq(optionalFieldProblemsV1("data_warnings",[w]),[],"предупреждение проходит контракт публичного снимка");
+    eq(exchangeMigrationWarning(mig.summary,t("2026-12-10")+90*D-1)?.value,3,"на 90-е сутки ещё висит");
+    eq(exchangeMigrationWarning(mig.summary,t("2026-12-12")+90*D+1),null,"после окна 90 дней снято");
+    eq(exchangeMigrationWarning({days:[],returns:[{day:"2027-01-20",absorbed_btc:273583}],unlabelled_btc:0},t("2027-01-21")).text,"Скачок остатка 20.01.2027 (+273,6 тыс. BTC) принят за опознание монет переезда","возврат — своей строкой");
+    eq([exchangeMigrationWarning(null),exchangeMigrationWarning({days:[],returns:[]})],[null,null],"без суток переезда предупреждения нет");
+    eq(buildDataWarningsV1({flowSupplyCheck:{days:30,gap_btc:-53228},exchangeMigration:mig.summary,now}).map(x=>x.code),["exchange_flow_supply_mismatch","exchange_migration_days"],"предупреждение доезжает до data_warnings, порядок постоянный");
+    // Подпись голосующей карточки — смена метода для бота; пояснение дописывается один раз.
+    const cards=[{id:"exchange_supply",source:"coinmetrics",note:"Бесплатные exchange-метрики Coin Metrics."}];
+    presentExchangeSupplyV1(presentExchangeSupplyV1(cards));
+    eq([cards[0].source,cards[0].note.split("Сутки переезда").length-1],[EXCHANGE_SUPPLY_SOURCE,1],"подпись и пояснение карточки семьи");
+    eq(EXCHANGE_SUPPLY_SOURCE,"Coin Metrics · без суток переезда бирж","подпись голосующей карточки с 13.12.2026");
+  }
 }
 
 // УРОВНИ MVRV НА ПОРОГАХ ПРАВИЛ. Уровень — значение, при пересечении которого перцентиль текущей точки
