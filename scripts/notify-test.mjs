@@ -2036,6 +2036,56 @@ testAsync("смена метода у суточной карточки — не
   }
 });
 
+// 13.12.2026: сутки переезда бирж на новые адреса перестали считаться потоком и изменением остатка. В такт
+// выкладки при тех же данных меняются значение голосующей карточки «Запас биткоинов на биржах»
+// (сокращается → сбалансировано), три последние точки её ряда (остаток сдвинут на снятый переезд), значение и
+// ряд месячной карточки; появляется предупреждение exchange_migration_days. Сборщик меняет подписи источника
+// обеих карточек. Для читателя это одно сообщение — предупреждение о данных: ни строки «обновление данных»,
+// ни «пересчёта истории» поставщиком.
+const MIGRATION_WARN = { source: "coinmetrics", code: "exchange_migration_days", value: 3, threshold: 65, unit: "% оборота суток", affects: ["exchange_supply", "exchange_netflow_30d"],
+  text: "Сутки переезда бирж на новые адреса — 10.12.2026 (−206,1 тыс. BTC), 11.12.2026 (−187,2 тыс. BTC), 12.12.2026 (+87,3 тыс. BTC): Coin Metrics принял перекладку монет за поток, панель не считает эти сутки ни потоком, ни изменением остатка; не опознано поставщиком 273,6 тыс. BTC" };
+const MIGRATION_RAW = (k, d) => 2_770_000 + (d % 3) * 900 - (k >= 27 ? [184_487, 361_029, 273_583][k - 27] : 0);
+const MIGRATION_FIXED = (k, d) => 2_770_000 + (d % 3) * 900;
+const MONTH_FIXED = (k, d) => 26_368 + (d % 2) * 10;
+const exSupply = (value, score, d, source, f, end = "2026-12-12") => card("exchange_supply", { family: "exchange_supply", value, value_num: score, score, observed_at: `2026-12-${d}T00:00:00.000Z`, source, series: dailySeries(end, 30, f) });
+const exMonth = (value, num, d, source, f, end = "2026-12-12") => card("exchange_netflow_30d", { family: "exchange_supply", vote: false, value, value_num: num, score: null, observed_at: `2026-12-${d}T00:00:00.000Z`, source, series: dailySeries(end, 30, f) });
+
+testAsync("переезд бирж: смена метода у голосующей карточки — не обновление данных и не пересчёт истории", async () => {
+  const OLD = ["coinmetrics", "Coin Metrics · остаток бирж"], NEW = ["Coin Metrics · без суток переезда бирж", "Coin Metrics · остаток бирж без суток переезда"];
+  const before = [exSupply("сокращается", 2, "12", OLD[0], MIGRATION_RAW), exMonth("-247 тыс. BTC", -247215, "12", OLD[1], (k) => -247215 + (k < 27 ? 300_000 : 0))];
+  const sources = { coinmetrics: { state: "ok", source: "coinmetrics" } };
+  // выкладка в ту же дату данных и выкладка, совпавшая со сдвигом даты
+  for (const deployDay of ["12", "13"]) {
+    const end = `2026-12-${deployDay}`;
+    const after = (sv, ss, mv, mn) => [exSupply(sv, ss, deployDay, NEW[0], MIGRATION_FIXED, end), exMonth(mv, mn, deployDay, NEW[1], MONTH_FIXED, end)];
+    const r = await runBot([
+      dataSnap("2026-12-13T03:08:00.000Z", before, { sources, extra: { data_warnings: [] } }),
+      dataSnap("2026-12-13T03:23:00.000Z", before, { sources, extra: { data_warnings: [] } }),
+      dataSnap("2026-12-13T12:08:00.000Z", after("сбалансировано", 0.5, "+26 тыс. BTC", 26368), { sources, extra: { data_warnings: [MIGRATION_WARN] } }),
+      dataSnap("2026-12-13T12:23:00.000Z", after("сбалансировано", 0.5, "+26 тыс. BTC", 26368), { sources, extra: { data_warnings: [MIGRATION_WARN] } }),
+      // следующие сутки: настоящее движение — строка идёт уже от значения нового метода
+      dataSnap("2026-12-15T03:08:00.000Z", [exSupply("растёт", -1, "14", NEW[0], MIGRATION_FIXED, "2026-12-14"), exMonth("+31 тыс. BTC", 31200, "14", NEW[1], (k, d) => (d === Date.parse("2026-12-14T00:00:00Z") / 864e5 ? 31200 : MONTH_FIXED(k, d)), "2026-12-14")], { sources, extra: { data_warnings: [MIGRATION_WARN] } }),
+    ]);
+    const lines = r.sent.map((m) => m.text).join("\n");
+    assert.equal(r.sent.filter((m) => m.kind === "revision").length, 0, `пересчёта истории поставщиком нет (выкладка ${deployDay}.12): ${lines}`);
+    assert.doesNotMatch(lines, /сокращается → сбалансировано|−247 тыс\. BTC → \+26|→ \+26 тыс\. BTC/, `смена метода не уходит строкой «было → стало» (выкладка ${deployDay}.12): ${lines}`);
+    assert.deepEqual(r.sent.filter((m) => m.kind === "quality").map((m) => m.k), [3], `предупреждение объявлено один раз, со второго такта: ${lines}`);
+    assert.match(lines, /Сутки переезда бирж на новые адреса — 10\.12\.2026 \(−206,1 тыс\. BTC\)[^\n]*— затронуты: «Запас биткоинов на биржах», «Приток биткоинов на биржи за месяц»/, lines);
+    assert.match(lines, /Запас биткоинов на биржах: сбалансировано → растёт/, `следующая строка голосующей карточки — от значения нового метода: ${lines}`);
+    assert.match(lines, /Приток биткоинов на биржи за месяц: \+26 тыс\. BTC → \+31 тыс\. BTC/, `и месячной — тоже: ${lines}`);
+  }
+});
+
+testAsync("уход на резервного поставщика со сменой подписи — по-прежнему данные, а не смена метода", async () => {
+  // Подпись карточки сменилась вместе с поставщиком набора данных: новые сутки пришли от резерва, и
+  // строка о них идёт, как шла до 13.12.2026.
+  const r = await runBot([
+    dataSnap("2026-12-13T03:08:00.000Z", [exSupply("сбалансировано", 0, "12", "coinmetrics", MIGRATION_FIXED)], { sources: { coinmetrics: { state: "ok", source: "coinmetrics" } } }),
+    dataSnap("2026-12-14T03:08:00.000Z", [exSupply("растёт", -1, "13", "Coin Metrics (резерв)", MIGRATION_FIXED, "2026-12-13")], { sources: { coinmetrics: { state: "partial", source: "Coin Metrics (резерв)" } } }),
+  ]);
+  assert.match(r.sent.map((m) => m.text).join("\n"), /Запас биткоинов на биржах: сбалансировано → растёт/, JSON.stringify(r.sent.map((m) => m.text)));
+});
+
 testAsync("возврат источника к уже показанному значению и откат даты — не новости", async () => {
   const d = (n) => `2026-08-${n}T12:00:00.000Z`;
   const r = await runBot([

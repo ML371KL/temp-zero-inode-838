@@ -147,8 +147,15 @@ try{
     {
       const supply=cold.state.datasets.coinmetrics.data.SplyExNtv,lastS=supply.at(-1),base=supply.find(p=>p.t===lastS.t-30*86400000),card=s.metrics.find(x=>x.id==="exchange_netflow_30d");
       assert.ok(base&&Math.abs(card.value_num-(lastS.v-base.v))<1e-6,`карточка месяца — изменение остатка: ${card.value_num}`);
-      assert.equal(card.source,"Coin Metrics · остаток бирж");
+      assert.equal(card.source,"Coin Metrics · остаток бирж без суток переезда");
+      assert.equal(s.metrics.find(x=>x.id==="exchange_supply").source,"Coin Metrics · без суток переезда бирж","подпись голосующей карточки семьи — тоже смена метода");
       assert.ok(Math.abs(exchangeFlowSupplyCheck(cold.state.datasets.coinmetrics.data).gap_btc-check.gap_btc)<1e-9,"в состоянии лежит сырой пакет поставщика");
+      // Сутки переезда бирж (13.12.2026): предупреждение в снимке — ровно то, что правка даёт на сыром пакете
+      // из состояния. Независимые блуждания синтетики дают и односторонние сутки — проводка проверяется на них.
+      const {neutralizeExchangeMigrationsV1,exchangeMigrationWarning}=await import("./fetch-snapshot.mjs");
+      const want=exchangeMigrationWarning(neutralizeExchangeMigrationsV1(cold.state.datasets.coinmetrics.data).summary,Date.parse(s.generated_at));
+      assert.ok(want,"фикстура обязана давать сутки переезда, иначе проверка пуста");
+      assert.deepEqual(s.data_warnings.find(x=>x.code==="exchange_migration_days")??null,want,"предупреждение о сутках переезда доезжает до снимка");
     }
     // На качество решения и состояние источника предупреждение не влияет.
     assert.equal(s.sources.coinmetrics.state,"mock");
