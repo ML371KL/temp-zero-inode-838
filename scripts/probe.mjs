@@ -21,7 +21,9 @@ const cmMetrics="CapMVRVCur,FlowInExNtv,FlowOutExNtv,SplyExNtv,IssTotUSD,FeeTotN
 const chart=(name,unit,scale=1)=>b=>{const a=b?.values||[],v=Number(a.at(-1)?.y)*scale;return b?.status==="ok"&&a.length&&Number.isFinite(v)?`${a.length} points · unit ${b.unit||"?"} · last ${v}`:`!invalid chart ${name}`;};
 const checks=[
  ["FRED API WALCL",fredApi,b=>b?.error_message?`!${b.error_message}`:`${b?.observations?.[0]?.date} · millions USD`,{critical:true}],
- ["FRED CSV WALCL","https://fred.stlouisfed.org/graph/fredgraph.csv?id=WALCL",(_b,t)=>/,WALCL/i.test(t)&&t.trim().split(/\r?\n/).length>20?`${t.trim().split(/\r?\n/).length-1} rows · same FRED series`:'!CSV invalid',{critical:true,text:true}],
+ // fredgraph.csv с 19.12.2026 отвечает программам 403 (Akamai): данные FRED идут только через API по
+ // ключу (строка выше). Отказ здесь ожидаем и не считается; если эндпоинт оживёт — строка покажет OK.
+ ["FRED CSV WALCL","https://fred.stlouisfed.org/graph/fredgraph.csv?id=WALCL",(_b,t)=>/,WALCL/i.test(t)&&t.trim().split(/\r?\n/).length>20?`${t.trim().split(/\r?\n/).length-1} rows · same FRED series`:'!CSV invalid',{text:true,retired:"fredgraph.csv закрыт для программ с 19.12.2026 (403 Akamai)"}],
  ["Coinbase daily price","https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=86400",b=>Array.isArray(b)&&b.length?`${b.length} candles · USD/BTC close ${b[0]?.[4]} · base volume BTC ${b[0]?.[5]}`:'!candles missing',{critical:true}],
  ["Bitstamp daily OHLC","https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=86400&limit=30",b=>Array.isArray(b?.data?.ohlc)&&b.data.ohlc.length?`${b.data.ohlc.length} candles · USD/BTC close ${b.data.ohlc.at(-1)?.close} · base volume BTC ${b.data.ohlc.at(-1)?.volume}`:'!OHLC missing'],
  ["Blockchain market price","https://api.blockchain.info/charts/market-price?timespan=30days&format=json&sampled=false",chart("market-price","USD"),{critical:true}],
@@ -143,12 +145,24 @@ try{
 try{
   const { FRED_SERIES } = await import("./fetch-snapshot.mjs");
   const rows=[];
+  // fredgraph.csv с 19.12.2026 отвечает программам 403 (Akamai): с ключом последняя точка берётся из
+  // API (по одной странице на ряд, с паузой — ключ общий с другими панелями машины), без ключа —
+  // прежний CSV. Адрес с ключом не печатается: в строку попадает только текст ошибки.
   for(const [id,cfg] of Object.entries(FRED_SERIES)){
     try{
-      const r=await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`,{headers:{"User-Agent":"btc-21m-dashboard/"+PKG_VERSION},signal:AbortSignal.timeout(20_000)});
-      const lines=(await r.text()).trim().split(/\r?\n/).slice(1).map(l=>l.split(","));
-      const last=lines.filter(c=>c[1]&&c[1].trim()).pop();
-      const ageH=(Date.now()-Date.parse(last[0]+"T00:00:00Z"))/36e5, ttlH=cfg.ttl/36e5;
+      let lastDate=null;
+      if(FRED_KEY){
+        const u=`https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(id)}&api_key=${encodeURIComponent(FRED_KEY)}&file_type=json&sort_order=desc&limit=10`;
+        const b=await (await fetch(u,{headers:{"User-Agent":"btc-21m-dashboard/"+PKG_VERSION},signal:AbortSignal.timeout(20_000)})).json();
+        lastDate=(b?.observations||[]).find(o=>o?.value&&o.value!==".")?.date||null;
+        await new Promise(res=>setTimeout(res,600));
+      }else{
+        const r=await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`,{headers:{"User-Agent":"btc-21m-dashboard/"+PKG_VERSION},signal:AbortSignal.timeout(20_000)});
+        const lines=(await r.text()).trim().split(/\r?\n/).slice(1).map(l=>l.split(","));
+        lastDate=lines.filter(c=>c[1]&&c[1].trim()).pop()?.[0]||null;
+      }
+      if(!lastDate)throw new Error("нет последней точки");
+      const ageH=(Date.now()-Date.parse(lastDate+"T00:00:00Z"))/36e5, ttlH=cfg.ttl/36e5;
       const used=ageH/ttlH*100;
       rows.push(`${id.padEnd(13)} ${cfg.release.padEnd(13)} возраст ${(ageH/24).toFixed(1)}д / порог ${(ttlH/24).toFixed(0)}д = ${used.toFixed(0)}%${used>70?"  ⚠ приближается к порогу":""}`);
     }catch(e){rows.push(`${id.padEnd(13)} диагностика недоступна: ${String(e.message||e).slice(0,40)}`);}
