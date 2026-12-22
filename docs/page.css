@@ -95,7 +95,7 @@ body.loading main,body.loading .top nav{display:none}.skel .num,.skel h1{color:t
 
 @media(max-width:1020px){.top nav{display:none}.two,.hist{grid-template-columns:minmax(0,1fr)}.cards{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.num{font-size:112px}.say h1{font-size:32px}.verdict{gap:0 48px}}
 @media(max-width:700px){
-  .wrap{padding-left:18px;padding-right:18px}.top .wrap{height:52px;gap:10px}#refresh{display:none}.tools{gap:14px}.tools button{min-height:44px}
+  .wrap{padding-left:18px;padding-right:18px}.top .wrap{height:52px;gap:10px}#refresh{display:none}.tools{gap:14px}.tools button{min-height:44px}.tools a{display:flex;align-items:center;min-height:44px}
   .hero{padding-top:22px;padding-bottom:6px}.mood{margin-bottom:14px}.verdict{grid-template-columns:minmax(0,1fr);gap:0}.say{margin-top:22px}.num{font-size:104px;margin:6px 0 10px -2px}.say h1{font-size:27px}.say p{font-size:16px;margin-top:9px}
   .scale{margin-top:28px}.facts{grid-template-columns:minmax(0,1fr);gap:0;margin-top:18px;padding-top:0}.facts>div{padding:14px 0;border-bottom:1px solid var(--hair)}.facts b{font-size:21px;margin:2px 0 3px}.note{margin-top:18px}
   h2{font-size:24px}.band{padding-top:58px}.hd{margin-bottom:16px}.two{gap:50px}.two.gap{margin-top:40px}.seg button{height:38px}
