@@ -35,9 +35,12 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
   near(flat.median, 50000 * Math.exp(-sd * sd / 2), 40, "медиана логнормального");
   near(flat.range68[0], 50000 * Math.exp(-sd * sd / 2 - .994458 * sd), 60, "нижняя граница двух третей");
   near(flat.range90[1], 50000 * Math.exp(-sd * sd / 2 + 1.644854 * sd), 90, "верхняя граница девяти из десяти");
+  // Читаются опционы вне денег: ниже форварда — путы, выше — коллы. Котировки в деньгах (здесь — мусор 95 %) не участвуют.
+  const otm = impliedDistribution(Array.from({ length: 41 }, (_, i) => 20000 + i * 2000).flatMap(strike => ["P", "C"].map(type => ({ strike, type, iv: (type === "P") === (strike < 50000) ? 60 : 95, forward: 50000, oi: 1 }))), { expiry: NOW + 38 * DAY, now: NOW });
+  eq([otm.median, ...otm.range68, ...otm.range90].map(x => Math.round(x)), [flat.median, ...flat.range68, ...flat.range90].map(x => Math.round(x)));
   // Без улыбки прогноза нет: мало страйков, узкая книга, нет IV, прошедшая экспирация.
   const many = Array.from({ length: 20 }, (_, i) => ({ strike: 30000 + i * 2000, type: "C", iv: 60, forward: 50000, oi: 1 }));
-  eq([impliedDistribution(many.slice(0, 9), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many.map(x => ({ ...x, strike: 45000 + (x.strike - 30000) / 4 })), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many.map(x => ({ ...x, iv: null })), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many, { expiry: NOW, now: NOW })], [null, null, null, null]);
+  eq([impliedDistribution(many.slice(0, 9).map((x, i) => ({ ...x, strike: 30000 + i * 5000 })), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many.map(x => ({ ...x, strike: 45000 + (x.strike - 30000) / 4 })), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many.map(x => ({ ...x, iv: null })), { expiry: NOW + 30 * DAY, now: NOW }), impliedDistribution(many, { expiry: NOW, now: NOW })], [null, null, null, null]);
   eq([buildImpliedV1(null, NOW), buildImpliedV1([{ instrument_name: "мусор" }, null], NOW)], [[], []]);
   // Открытый интерес меньше порога — экспирация не «заметная».
   const thin = bookOf(["29JAN27"]).map(o => ({ ...o, open_interest: o.open_interest * 4999 / 75056.1 })), enough = bookOf(["29JAN27"]).map(o => ({ ...o, open_interest: o.open_interest * 5001 / 75056.1 }));
@@ -51,6 +54,7 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
   eq([roundLevels(null), roundLevels(0)], [[], []]);
   const e = (days, name = String(days)) => ({ expiry: name, days });
   eq(pickHorizons([e(10), e(20), e(38), e(66), e(94), e(180)]).map(x => [x.key, x.row.days]), [["near", 38], ["far", 94]]);
+  eq(pickHorizons([e(31), e(55), e(75), e(95)]).map(x => x.row.days), [31, 95], "ближайшие к 30 и к 90 дням");
   eq(pickHorizons([e(20), e(38)]).map(x => x.key), ["near"], "дальней экспирации нет — один срок");
   eq(pickHorizons([e(60)]).map(x => x.key), ["near"], "одна экспирация двумя сроками не показывается");
   eq(pickHorizons(null), []);
@@ -99,7 +103,7 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
 // ---------- Когда снимется пол капитуляции при цене на месте ----------
 {
   // Независимый перебор: окна и перцентиль карточки, правило выхода — движка.
-  const N = 2200, end = Date.parse("2026-12-21T00:00:00Z"), T = i => end - (N - 1 - i) * DAY, R = i => 60000 * Math.exp(-.0031 * Math.max(0, i - (N - 60))), M = i => i === N - 1 ? .9 : .88 + ((i * 7919) % N) / N * 1.2;
+  const N = 2200, end = Date.parse("2026-12-21T00:00:00Z"), T = i => end - (N - 1 - i) * DAY, R = i => 60000 * Math.exp(-.0031 * Math.max(0, i - (N - 60))), M = i => i === N - 1 ? .9 : (i < N - 1461 ? .84 : .88) + ((i * 7919) % N) / N * 1.2;
   const mvrv = Array.from({ length: 1461 }, (_, k) => ({ t: T(N - 1461 + k), v: M(N - 1461 + k) })), deep = Array.from({ length: N }, (_, i) => ({ t: T(i), v: M(i) })), priceDaily = Array.from({ length: N }, (_, i) => ({ t: T(i), v: M(i) * R(i) }));
   const nextFixAt = "2026-12-23T06:00:00.000Z", brute = (price, clearFixes) => {
     let st = { cf: 1, cx: clearFixes }, first = null; const w = mvrv.map(p => ({ ...p })), all = deep.map(p => p.v);
@@ -146,6 +150,7 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
   // Календарь кончается — предупреждение, а не отказ.
   const end = Math.max(...calendar.series.find(s => s.key === "cpi").events.map(x => Date.parse(x.at)));
   eq([calendarGapsV1(calendar, NOW), calendarGapsV1(calendar, end - EVENTS_V1.ahead_warn_days * DAY + 1).map(x => x.key), calendarGapsV1(null, NOW)], [[], ["cpi"], []]);
+  eq([calendarGapsV1(calendar, end - 46 * DAY).length, calendarGapsV1(calendar, end - 44 * DAY).length], [0, 1], "предупреждение — за 45 суток до конца ряда");
   ok(calendarGapsV1(calendar, end + 400 * DAY).length === 3, "разовые события предупреждения не дают");
 }
 // ---------- Binance и Bybit ----------

@@ -285,6 +285,14 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
 }
 
 
+// Сутки перекладки бирж в недельной ноге (выпуск 2.17.0): вход прочитан с правкой — качество «сниженное», цель прежняя.
+{
+  const now=at(0,6),out=drive([[at(0,3),{cand:"transition"}],[now,{cand:"transition"}]]).outs[1],args={generatedAt:iso(now),v1Decision:v1Record(now),view:out.view};
+  const clean=buildLiveDecisionV3(args),fixed=buildLiveDecisionV3({...args,degradedInputs:1});
+  assert.deepEqual([clean.quality.status,"degraded_inputs" in clean.quality,fixed.quality.status,fixed.quality.degraded_inputs],["good",false,"degraded",1]);
+  assert.deepEqual([fixed.status,fixed.target_pct,reproduceDecisionV3(fixed).ok],[clean.status,clean.target_pct,true]);
+}
+
 // ================= 8. Ревизия 2 набора (выпуск 2.16.0) =================
 {
   // Контракт: ревизии 2 (05.12.2026) и 3 (22.12.2026) — с записями решения; прежние известны по хэшам и опубликованным метаданным.

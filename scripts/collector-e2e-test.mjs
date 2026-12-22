@@ -172,7 +172,8 @@ try{
     assert.deepEqual([o.reason,o.horizons.map(h=>h.key),o.horizons.every(h=>h.levels.length>0),o.trail.length],[null,["near","far"],true,1],"прогноз посчитан по книге опционов пакета деривативов");
     assert.ok(["above","mixed","below_200d","below_200w"].includes(o.history_state),"состояние тренда для справки — от движка");
     assert.equal(o.risk.target_pct,s.decision.target_pct,"риск — на доле решения");
-    assert.ok(s.events.length>=3&&s.events.every(e=>Date.parse(e.at)+DAY>Date.parse(s.generated_at)),"события — впереди");
+    // Календарь однажды кончится — тогда в строке останутся экспирации из книги опционов, и проверка обязана это пережить.
+    assert.ok(s.events.some(e=>e.key==="options"&&e.oi_btc>0)&&s.events.every(e=>Date.parse(e.at)+DAY>Date.parse(s.generated_at)),"события — впереди");
     assert.deepEqual([s.quality_reasons,s.decision.quality.status],[[],"good"]);
     assert.deepEqual(Object.keys(card(s,"oi_quality").coverage),["tracked_btc","venues","compared_venues","cme_btc","cme_as_of","share_pct"]);
     assert.equal(card(s,"carry_regime").source,card(s,"oi_quality").source,"подпись источника у карточек плеча — одна, по пакету");
@@ -185,6 +186,11 @@ try{
       assert.deepEqual([optionalSnapshotProblemsV1(got.pub),got.pub.diagnostics,got.verify.status],[[],[],0],got.verify.text);
     }
     assert.ok(old.pub.outlook.risk===null&&old.pub.outlook.horizons.length===0);
+    // Пол капитуляции стоит: риск — на цели с полом (40 %), а не на ступени режима (5 %), и назван срок снятия пола.
+    const capped=real(),v3=capped.monitoring.variants_state.v3;Object.assign(v3,{s:"defensive",c:"defensive",p:null,n:0,tg:40,cf:1,cx:0,ov:["capitulation_floor"],d:Math.floor(Date.now()/DAY)});
+    const held=offlineTick(capped).pub;
+    assert.deepEqual([held.decision.target_pct,held.decision.base_target_pct,held.outlook.risk.target_pct],[40,5,40]);
+    assert.deepEqual([typeof held.valuation_levels.floor_exit.price_usd,held.valuation_levels.floor_exit.price_usd===Math.round(held.price),base.pub.valuation_levels.floor_exit],["number",true,undefined],"срок снятия — у действующего пола и по нынешней цене");
     // Сутки перекладки бирж в недельной ноге понижают качество и названы словами. Перекладка — вчера.
     const st=real(),cm=st.datasets.coinmetrics.data,t=cm.SplyExNtv.at(-1).t,bump=(id,v)=>{const p=cm[id].find(x=>x.t===t);p.v=v;};
     bump("FlowInExNtv",1_000);bump("FlowOutExNtv",200_000);cm.SplyExNtv.at(-1).v=cm.SplyExNtv.at(-2).v-199_000;

@@ -80,6 +80,13 @@ them. The suite contract hash and the locked model sections are unchanged.
 - **Mechanics.** Engine revision 4; suite `revision: 3` with a new `contract_sha256`; the hash of revision 2 is
   added to `superseded_revisions` and accepted only as the starting snapshot of the release (1.5 hours).
 
+Release 2.17.0 also adds descriptive fields that change no rule: `outlook` (price distribution implied by
+Deribit options, risk of the current share, a fixed historical reference), `events`,
+`valuation_levels.floor_exit` (when the capitulation floor is removed if the price stays put) and
+`quality_reasons`. Two inputs of `decision.quality` change: a reserve provider that no card reads while the
+primary is healthy no longer lowers it, and exchange migration days lower it while they are inside the 7-day
+flow leg. Open interest and funding cover Binance and Bybit; the leverage block still has zero strategic weight.
+
 ### Decision record, 2026-12-05 — suite v3, revision 2 (release 2.16.0)
 
 - **Approved** by the owner on 2026-12-05. **Basis:** the audit of 2026-12-05 (sections 6.2–6.4, 8).
