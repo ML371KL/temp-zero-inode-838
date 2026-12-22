@@ -23,7 +23,7 @@ import { riskOffConfirmationDeferredV2 } from "../docs/policy-v2-candidate.mjs";
 import { policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE, evaluateV3Inputs, integrityConfirmStepV3, integrityPartsV3, mvrvDeepPercentileV3, scoreOiQualityV3 } from "../docs/policy-v3-candidate.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
-import { cycleChartV1, targetPathV1 } from "./page-fields-v1.mjs";
+import { cycleChartV1, ruleFactsV1, targetPathV1 } from "./page-fields-v1.mjs";
 import { buildImpliedV1, buildOutlookV1, expiryInterest, failedOutlookV1, floorExitProjectionV1, upcomingEventsV1 } from "./outlook-v1.mjs";
 import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3, liveRegimeBirthV3, liveRegimeMetaV3 } from "./live-decision-v3.mjs";
 
@@ -3103,6 +3103,7 @@ function compute(){
   // Путь доли «если цена и данные не изменятся» и график цикла — для страницы, решение их не читает.
   const targetPath=optional("target_path",()=>decision.status==="actionable"&&!hardLive?targetPathV1({view:liveView,calc:liveCalc,mvrv:mvrvV1,mvrvDeep:series(data("mvrv_deep")||[]),priceDaily:marketSeries("price"),price}):null);
   const cycleChart=optional("cycle_chart",()=>cycleChartV1({priceDaily:marketSeries("price"),mvrv:mvrvV1,now:NOW}));
+  const ruleFacts=liveCalc?optional("rule_facts",()=>ruleFactsV1({calc:liveCalc,cot:data("cftc")||[]})):null;
   const regime={strategic:decision.strategic,tactical:stableT.state},regimeMeta={strategic:liveMeta,tactical:stableT};
   // Рождение кандидатов: краткосрочного — как раньше (соседние снимки); среднесрочного — на фиксе,
   // где он появился, с разницей от прошлого фикса.
@@ -3150,7 +3151,7 @@ function compute(){
     regime,regime_meta:regimeMeta,live_inputs:liveInputs,reference_v1:referenceV1,phase:phase(regime.strategic,regime.tactical,detectorsLive),override:hardLive,behavior,scores,blocks,metrics,detectors:detectorsLive,factors,decision,
     // Необязательные поля (SPEC 1.1): потребитель обязан работать и без них. null — холодный старт
     // либо отказ расчёта (тогда причина — в diagnostics).
-    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,quality_reasons:qualityReasons,outlook,events,target_path:targetPath,cycle_chart:cycleChart,diagnostics,
+    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,quality_reasons:qualityReasons,outlook,events,target_path:targetPath,cycle_chart:cycleChart,rule_facts:ruleFacts,diagnostics,
     sources:sourceStates,source_vintages:sourceVintages,source_revision_alerts:revisionAlerts,monitoring,history:boundedHistory.history,datasets,
     // Метки попыток переносятся вперёд целиком: источник, не опрошенный в этом прогоне из-за
     // интервала, обязан помнить, когда к нему ходили в последний раз. Реестр остаётся и в

@@ -23,6 +23,14 @@ export function spread(items,gap,lo,hi){
   for(const q of g)for(let i=q.from;i<=q.to;i++)a[i].ly=top(q)+(i-q.from)*gap;
   return a;
 }
+// Подпись точки не ложится на линию уровня. Обычное место занято — подпись встаёт сбоку от своей точки, а если линия идёт и
+// через саму точку — сдвигается дальше в ту же сторону. Середина цифр — на 4 px выше базовой линии.
+export function place(at,want,lines,taken=[]){
+  const free=y=>lines.every(l=>Math.abs(y-4-l)>=9)&&taken.every(t=>Math.abs(y-t)>=13),out=want>=at?1:-1;
+  if(free(want))return{y:want,side:false};if(free(at+4))return{y:at+4,side:true};
+  for(let k=1;k<=22;k++)if(free(want+out*k))return{y:want+out*k,side:false};
+  return{y:want,side:false};
+}
 const months=(t0,t1)=>{const out=[],d=new Date(t0);d.setDate(1);d.setHours(0,0,0,0);for(;;){d.setMonth(d.getMonth()+1);if(d.getTime()>t1)return out;out.push(d.getTime())}};
 
 /*
@@ -49,8 +57,8 @@ export function timeline(M,{w,phone=false,marks=[]}={}){
   const marksY=spread(marks.map(m=>({...m,y:y(m.usd)})),phone?15:31,10,ph-4);
   for(const m of marksY)g+=`<path class="level ${m.kind}" d="M${f1(xn-(phone?60:120))} ${f1(m.y)}H${f1(R)}L${f1(R+8)} ${f1(m.ly)}"/>`+(phone?text(R+11,m.ly+4,num(m.usd/1e3,1),"lv"):text(R+13,m.ly-1,num(m.usd/1e3,1),"lv")+text(R+13,m.ly+13,m.name,"ln"));
   g+=`<path class="price" d="${line(past.map(p=>[x(p.t),y(p.p)]))}"/>`+ticks;
-  if(fan)for(const[i,r]of fan.ranges.entries()){const X=x(r.at),lastOne=i===fan.ranges.length-1;// Границы двух третей подписаны изнутри веера, девяти из десяти — снаружи: так подписи не встречаются.
-    for(const[v,strong,dy]of[[r.in[1],1,17],[r.in[0],1,-9],[r.out[1],0,-7],[r.out[0],0,16]])g+=`<circle class="fdot" cx="${f1(X)}" cy="${f1(y(v))}" r="${strong?3.5:2.5}"/>`+text(X-(lastOne?6:0),y(v)+dy,num(v/1e3),strong?"fv":"fv thin",lastOne?"end":"middle");
+  if(fan)for(const[i,r]of fan.ranges.entries()){const X=x(r.at),lastOne=i===fan.ranges.length-1,taken=[];// Границы двух третей подписаны изнутри веера, девяти из десяти — снаружи: так подписи не встречаются.
+    for(const[v,strong,dy]of[[r.in[1],1,17],[r.in[0],1,-9],[r.out[1],0,-7],[r.out[0],0,16]]){const Y=y(v),L=place(Y,Y+dy,marksY.map(m=>m.y),taken);taken.push(L.y);g+=`<circle class="fdot" cx="${f1(X)}" cy="${f1(Y)}" r="${strong?3.5:2.5}"/>`+text(lastOne?X-(L.side?9:6):X+(L.side?8:0),L.y,num(v/1e3),strong?"fv":"fv thin",lastOne?"end":L.side?"start":"middle")}
     g+=text(X-(lastOne?6:0),14,`к${NB}${dayMon(r.at)}`,"tick",lastOne?"end":"middle")}
   // Доля ступенями.
   const st=[];let cur=M.share[0]?.pct??0;for(const s of M.share){if(s.t<=t0){cur=s.pct;continue}st.push([Math.max(t0,s.t),cur]);cur=s.pct;st.push([s.t,cur])}

@@ -1,6 +1,6 @@
 /*
- * ПОЛЯ ДЛЯ СТРАНИЦЫ, вне решения: путь доли и график цикла. Решение собрано раньше и их не читает; отказ расчёта —
- * null, страница без них работает.
+ * ПОЛЯ ДЛЯ СТРАНИЦЫ, вне решения: путь доли, график цикла и числа правила. Решение собрано раньше и их не читает; отказ
+ * расчёта — null, страница без них работает.
  *
  * ПУТЬ ДОЛИ (target_path) — что сделает правило, если цена и данные не изменятся. Меняется при этом одно: средняя цена
  * покупки всей сети сползает своим темпом, MVRV растёт сам, и «дёшево» кончается. От этого зависят пол капитуляции, балл
@@ -67,4 +67,21 @@ export function cycleChartV1({priceDaily=[],mvrv=[],now}={}){
   }
   if(rows.length<9)return null;
   return{as_of:iso(end*DAY),step_days:7,price:rows.map(r=>r[0]),ma_200w:rows.map(r=>r[1]),cost:rows.map(r=>r[2])};
+}
+
+/*
+ * ЧИСЛА ПРАВИЛА (rule_facts). У трёх показателей карточка печатает не то, по чему посчитан балл: мощность сети правило берёт
+ * по 30-дневным средним (карточка — по одной дневной точке, а та скачет на 8 %), тренд — по закрытому дню, позиции на CME —
+ * по изменению за четыре недели (карточка — уровень). Без этих чисел строка спорит сама с собой: 22.12.2026 рядом стояли
+ * «ослабевает, −15,4 %» и балл 0. calc — входы правила по текущим данным (evaluateV3Inputs), cot — отчёты CFTC.
+ */
+const r1=v=>fin(v)?Math.round(v*10)/10+0:null,rel=(a,b)=>fin(a)&&fin(b)&&b>0?r1((a/b-1)*100):null;
+export function ruleFactsV1({calc=null,cot=[]}={}){
+  const f=calc?.families?.cycle,n=calc?.network,t=calc?.trend,rows=Array.isArray(cot)?cot:[],now=rows.at(-1),was=rows.length>4?rows.at(-5):null,share=(x,a,b)=>(Number(x[a])-Number(x[b]))/x.oi*100;
+  const out={
+    network:fin(f?.network)&&n?{score:r1(f.network),hashrate_pct:r1(n.hashrate_change_pct),difficulty_pct:r1(n.difficulty_change_pct)}:null,
+    trend:fin(f?.trend)&&fin(t?.close)?{score:r1(f.trend),close_usd:Math.round(t.close),to_20w_pct:rel(t.close,t.ma_20w),to_200d_pct:rel(t.close,t.ma_200d),to_200w_pct:rel(t.close,t.ma_200w)}:null,
+    institutional:now?.oi>0&&was?.oi>0?{managers_4w_pp:r1(share(now,"assetLong","assetShort")-share(was,"assetLong","assetShort")),hedge_shorts_4w_pp:r1(share(now,"levShort","levLong")-share(was,"levShort","levLong"))}:null,
+  };
+  return Object.values(out).some(Boolean)?out:null;
 }

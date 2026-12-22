@@ -1,11 +1,11 @@
 /*
- * ПОЛЯ ДЛЯ СТРАНИЦЫ: путь доли и график цикла (page-fields-v1.mjs). Главная проверка — путь доли шаг в шаг совпадает с боевым
+ * ПОЛЯ ДЛЯ СТРАНИЦЫ: путь доли, график цикла и числа правила (page-fields-v1.mjs). Главная проверка — путь доли шаг в шаг совпадает с боевым
  * движком, который прошёл бы те же сутки на продлённых рядах: путь собран из функций движка отдельно, и порядок шагов обязан
  * остаться его порядком.
  */
 import assert from "node:assert/strict";
-import { evaluateShadowVariantsV1, blockScoresV1Port, POLICY_V3_CANDIDATE } from "../docs/policy-v3-candidate.mjs";
-import { cycleChartV1, targetPathV1, TARGET_PATH_BAND_PCT, CYCLE_CHART } from "./page-fields-v1.mjs";
+import { evaluateShadowVariantsV1, evaluateV3Inputs, blockScoresV1Port, POLICY_V3_CANDIDATE } from "../docs/policy-v3-candidate.mjs";
+import { cycleChartV1, ruleFactsV1, targetPathV1, TARGET_PATH_BAND_PCT, CYCLE_CHART } from "./page-fields-v1.mjs";
 import { floorExitProjectionV1, mvrvFixesV1 } from "./outlook-v1.mjs";
 import { optionalFieldProblemsV1 } from "./public-snapshot-contract.mjs";
 
@@ -56,10 +56,21 @@ function engine(price,view,fam,days){
   const hole=cycleChartV1({priceDaily:priceDaily.filter(p=>p.t!==end-7*DAY*3),mvrv:deep,now});eq([hole.price.length,hole.price.at(-4),hole.price.at(-5)],[CYCLE_CHART.weeks,null,c.price.at(-5)],"пропуск в ряду — null, а не сдвиг");
   const lag=cycleChartV1({priceDaily,mvrv:deep.slice(0,-1),now});ok(lag.cost.at(-1)>0,"MVRV отстаёт на день — цена покупки вчерашняя");eq([cycleChartV1({priceDaily:priceDaily.slice(-30),mvrv:deep,now}),cycleChartV1({now})],[null,null]);ok(JSON.stringify(c).length<6000);
 }
+// Числа правила — те, по которым движок поставил балл: сеть — по 30-дневным средним (последний провал в них тонет), тренд — по
+// закрытому дню, а не по незакрытой свече.
+{
+  const now=Date.parse("2026-12-22T10:00:00Z"),flat=(v,last=v)=>Array.from({length:1500},(_,i)=>({t:end-(1499-i)*DAY,v:i===1499?last:v})),hash=flat(100).map((p,i)=>i>=1470?{...p,v:i===1499?82:105}:p),px=[...flat(100,80),{t:end+DAY,v:300}];
+  const calc=evaluateV3Inputs({now,inputs:{v1:{state:"defensive",candidate:"defensive",critical_ok:true,mvrv_percentile:5},families:FAM,series:{hashrate:hash,difficulty:flat(50),price_daily:px,mvrv:[],mvrv_deep:[],exchange_supply:flat(3e6),exchange_netflow:flat(0)},observed_at:{}}});
+  const row=(t,al,ls)=>({t,oi:100,assetLong:al,assetShort:5,levShort:ls,levLong:10}),cot=[row(1,12,20),row(2,30,30),row(3,15,21),row(4,15,21),row(5,15,21),row(6,8,26)],f=ruleFactsV1({calc,cot});
+  eq([calc.families.cycle.network,calc.families.cycle.trend],[f.network.score,f.trend.score]);eq(f.network,{score:0,hashrate_pct:4.2,difficulty_pct:0},"средняя за 30 дней, а не последняя точка: та упала на 18 %");
+  eq([f.trend.close_usd,f.trend.score,f.trend.to_200d_pct<-19&&f.trend.to_200d_pct>-21],[80,-1,true],"незакрытая свеча в тренд не идёт");eq(f.institutional,{managers_4w_pp:-22,hedge_shorts_4w_pp:-4},"к отчёту четырёхнедельной давности — пятому с конца");
+  eq(optionalFieldProblemsV1("rule_facts",f),[]);eq(optionalFieldProblemsV1("rule_facts",ruleFactsV1({calc})),[]);eq([ruleFactsV1(),ruleFactsV1({calc:null,cot:cot.slice(0,4)}),ruleFactsV1({calc,cot:cot.slice(0,4)}).institutional],[null,null,null]);
+  for(const x of [[],{network:{hashrate_pct:1}},{network:{score:0,hashrate_pct:"1"}},{чужое:{score:1}},{institutional:{score:1}},{trend:"x"}])ok(optionalFieldProblemsV1("rule_facts",x).length>0,`контракт пропустил ${JSON.stringify(x)}`);
+}
 // Контракт снимка отвергает испорченные поля.
 {
   const p={price_usd:1,from_pct:40,until:iso(end+DAY*9),steps:[{at:iso(end+DAY),target_pct:5,base_target_pct:5,strategic:"defensive",overlays:[]}],near:[{price_usd:1,at:null,target_pct:null}]},bad=(name,x)=>optionalFieldProblemsV1(name,x).length>0;
   eq(optionalFieldProblemsV1("target_path",p),[]);for(const x of [{...p,steps:[{...p.steps[0],strategic:"неведомый"}]},{...p,steps:[p.steps[0],p.steps[0]]},{...p,steps:[{...p.steps[0],target_pct:120}]},{...p,near:[{price_usd:1,at:null,target_pct:5}]},{...p,until:"x"},[]])ok(bad("target_path",x));
   const c={as_of:iso(end),step_days:7,price:Array(10).fill(5),ma_200w:Array(10).fill(null),cost:Array(10).fill(4)};eq(optionalFieldProblemsV1("cycle_chart",c),[]);for(const x of [{...c,cost:Array(9).fill(4)},{...c,price:[...Array(9).fill(5),null]},{...c,step_days:1},{...c,price:Array(10).fill(-1)}])ok(bad("cycle_chart",x));
 }
-console.log(`Page fields tests OK: ${checks} checks — путь доли против движка, срок и цена, график цикла, контракт`);
+console.log(`Page fields tests OK: ${checks} checks — путь доли против движка, срок и цена, график цикла, числа правила, контракт`);

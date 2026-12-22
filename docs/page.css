@@ -102,7 +102,7 @@ body.loading main,body.loading .bar{display:none}body.loading .hero{min-height:1
 
 @media(max-width:1080px){.verdict{grid-template-columns:auto minmax(0,1fr)}.next{grid-column:1/-1}.brief{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.brief>:last-child{grid-column:1/-1}.two,.short{grid-template-columns:minmax(0,1fr)}.row summary,.rh{grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) 110px 100px 14px;gap:16px}.row .sp svg{width:110px}}
 @media(max-width:700px){
-  .wrap{padding:0 16px}h2{font-size:23px}.top{padding-top:11px;gap:3px 12px}.tools{gap:6px}.tools a{margin:0}.tools .btn{padding:7px 11px;min-height:40px}#refresh{display:none}.moves{order:3;flex-basis:100%;font-size:14px}
+  .wrap{padding:0 16px}h2{font-size:23px}.top{padding-top:11px;gap:3px 9px}.brand,.top .px{font-size:15px}.brand{gap:7px}.tools{gap:7px}.tools a{margin:0}.tools .btn{padding:7px 9px;min-height:40px}#refresh{display:none}.moves{order:3;flex-basis:100%;font-size:14px}
   .verdict{grid-template-columns:minmax(0,1fr);gap:15px;padding-top:20px;padding-bottom:22px}.num{font-size:112px}.unit{margin-top:11px}.say h1{font-size:26px}
   .bar .wrap{gap:20px;height:48px}
   .brief{grid-template-columns:minmax(0,1fr);gap:36px;padding-top:26px;padding-bottom:36px}.brief h2{font-size:20px}.sec{padding-top:36px;padding-bottom:38px}.stat3{gap:12px}.stat3 b{font-size:22px}

@@ -48,6 +48,8 @@ export function aiCompact(S){
     outlook:S.outlook&&typeof S.outlook==="object"?{...S.outlook,trail:undefined,history:outlookOf(S)?.history??null}:null,events:S.events??[],
     // Что станет с долей, если цена и данные не изменятся: шаги движка на 60 дней вперёд; near — первая смена при цене ±3 %.
     target_path:S.target_path??null,
+    // Числа, по которым правило поставило балл сети, тренду и позициям на CME: карточки ниже показывают другие.
+    rule_facts:S.rule_facts??null,
     metrics:objs(S.metrics).map(m=>({id:m.id,name:m.name,value:m.value,delta:m.delta,score:m.score,vote:m.vote,block:m.block,family:m.family,note:m.note,stale:m.stale,observed_at:m.observed_at})),
     history_daily:hist};
 }

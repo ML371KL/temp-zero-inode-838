@@ -253,10 +253,11 @@ export const OPTIONAL_FIELD_MAX_BYTES = {
   events: 2_500,
   target_path: 2_500,
   cycle_chart: 6_000,
+  rule_facts: 600,
   diagnostics: 6_000,
   etf_legs: 2_000,
 };
-export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "diagnostics"];
+export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "rule_facts", "diagnostics"];
 
 const REGIME_LABELS = new Set(["constructive", "unconfirmed_positive", "transition", "deteriorating", "defensive", "insufficient", "emergency",
   "spot_led", "balanced", "overheated_supported", "fragile", "demand_break", "deleveraging", "short_squeeze"]);
@@ -418,6 +419,12 @@ function cycleChartProblems(value) {
   if (!rows.every(r => Array.isArray(r) && r.length > 8 && r.length === value.price?.length && r.every(v => v === null || (isNumber(v) && v > 0)))) return ["cycle_chart: price, ma_200w и cost — ряды одной длины"];
   return isNumber(value.price.at(-1)) ? [] : ["cycle_chart: последняя точка обязана быть с ценой"];
 }
+// Числа правила у показателей, где карточка печатает другое: семья — null или плоский набор чисел, у сети и тренда — с баллом.
+const RULE_FACTS = { network: ["score", "hashrate_pct", "difficulty_pct"], trend: ["score", "close_usd", "to_20w_pct", "to_200d_pct", "to_200w_pct"], institutional: ["managers_4w_pp", "hedge_shorts_4w_pp"] };
+function ruleFactsProblems(value) {
+  if (!isObject(value)) return ["rule_facts: ожидался объект"];
+  return Object.entries(value).flatMap(([k, v]) => v === null || (Object.hasOwn(RULE_FACTS, k) && isObject(v) && Object.entries(v).every(([f, x]) => RULE_FACTS[k].includes(f) && (x === null || isNumber(x))) && (!RULE_FACTS[k].includes("score") || isNumber(v.score))) ? [] : [`rule_facts.${k}: ожидались числа семьи`]);
+}
 function dataWarningsProblems(value) {
   if (!Array.isArray(value)) return ["data_warnings: ожидался массив"];
   const out = [];
@@ -457,6 +464,7 @@ const OPTIONAL_FIELD_CHECKS = {
   events: eventsProblems,
   target_path: targetPathProblems,
   cycle_chart: cycleChartProblems,
+  rule_facts: ruleFactsProblems,
   diagnostics: diagnosticsProblems,
   etf_legs: etfLegsProblems,
 };

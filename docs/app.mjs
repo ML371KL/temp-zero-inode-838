@@ -49,12 +49,12 @@ async function refresh(){
 function render(full=true){
   const now=clock(),S=SNAP;document.body.classList.remove("loading");
   $("uiVersion").textContent=`версия ${SNAP.version||"?"}`;
-  $("override").hidden=!S.override;$("override").innerHTML=S.override?`<div class="wrap">${esc(up1(String(S.override).toLowerCase()))}</div>`:"";
+  const X=safe(()=>V.failureOf(S));$("override").hidden=!S.override;$("override").innerHTML=S.override?`<div class="wrap"><b>${esc(X?.title||"Сбой на рынке")}</b>${X?`: ${esc(X.cause)}`:""}</div>`:"";
   $("demoBanner").hidden=!S.mock&&!window.__demo;$("demoBanner").innerHTML=`<div class="wrap">${esc(window.__demo||"Пробный снимок: числа ненастоящие.")}</div>`;
   const pause=renderStrategy(now),stale=!!pause?.stale;
   document.body.classList.toggle("paused",!!pause);document.body.classList.toggle("aged",stale);
   $("price").textContent=fin(S.price)?usd(S.price):"";
-  const D=safe(()=>V.dataOf(S,now));$("updated").innerHTML=`<i class="led ${stale?"bad":D?.ok?"":"warn"}"></i>${esc(ago(S.generated_at,now))}${NET.err?", нет связи":PHONE()?"":`, ${esc(D?.word||"")}`}`;
+  const D=safe(()=>V.dataOf(S,now));$("updated").innerHTML=`<i class="led ${stale||S.override?"bad":D?.ok?"":"warn"}"></i>${esc(ago(S.generated_at,now))}${NET.err?", нет связи":PHONE()||!D?.word?"":`, ${esc(D.word)}`}`;
   if(!full)return;
   for(const f of [renderMoves,()=>renderTimeline(now,pause),()=>renderAhead(now),()=>renderWhy(now,pause),()=>renderChange(now,pause),renderOdds,renderPrice,renderShort,renderBlocks,renderMonitoring,()=>renderLog(now),()=>renderSources(now)])safe(f);
   const tact=V.tactOf(S);$("foot").textContent=`Снимок обновляется${tact?` каждые ${tact} ${plural(tact,"минуту","минуты","минут")}`:""}, время — ${V.tzLabel()}`;
@@ -137,18 +137,18 @@ function renderShort(){
 }
 const CARDS=new Map();
 function rowHtml(m,now){
-  const own=m.rule&&m.strategic!==null?m.rule.score:m.score;CARDS.set(m.id,m);
+  const own=m.score;CARDS.set(m.id,m);
   return`<details class="row" data-id="${esc(m.id)}"><summary><span class="nm">${esc(m.name)}${m.stale?"<small>данные запаздывают</small>":""}</span><span class="vl"><b>${esc(m.value)}</b>${m.fact?`<span>${esc(up1(m.fact))}</span>`:""}</span><span class="sp">${spark(m.series,PHONE()?{w:84,h:30}:{})}</span>${m.vote?`<span class="mt" title="${esc(V.scoreWord(own))}">${`<span class="dv">${fin(own)&&own!==0?`<i class="${own<0?"con":"pro"}" style="width:${Math.abs(own)/2*50}%"></i>`:""}</span>`}<b class="n">${own===null?"—":sc(own)}</b></span>`:`<span class="mt"></span>`}<span class="chev"></span></summary><div class="dt"></div></details>`;
 }
 function renderBlocks(){
   const now=clock();CARDS.clear();
-  $("blocks").innerHTML=`<div class="rh"><span>Показатель</span><span>Сейчас</span><span>Как менялся</span><span>Против и за</span><span></span></div>`+V.marketOf(SNAP).map(g=>`<section class="grp"><div class="gh"><h3>${esc(g.title)}</h3><span>${g.score===null?"влияет только на ближайшие дни":esc(V.ZONE[g.band])}</span><span class="n">${[g.score===null?null:`для режима ${sgn(g.score)}`,g.tactical===null?null:`для ближайших дней ${sgn(g.tactical)}`].filter(Boolean).join(", ")}</span></div>${g.main.map(m=>rowHtml(m,now)).join("")}${g.rest.length?`<details class="more" data-more="${g.id}"${ui()["more-"+g.id]?" open":""}><summary><b>Ещё ${g.rest.length} для справки</b><span class="wide">: ${esc(g.rest.map(m=>m.name).join(", "))}</span></summary><div class="rest">${g.rest.map(m=>rowHtml(m,now)).join("")}</div></details>`:""}</section>`).join("");
+  $("blocks").innerHTML=`<div class="rh"><span>Показатель</span><span>Сейчас</span><span>Как менялся</span><span>Против и за</span><span></span></div>`+V.marketOf(SNAP).map(g=>`<section class="grp"><div class="gh"><h3>${esc(g.title)}</h3><span>${g.score===null?"влияет только на ближайшие дни":esc(V.ZONE[g.band])}</span><span class="n">${sgn(g.score??g.tactical)}</span></div>${g.main.map(m=>rowHtml(m,now)).join("")}${g.rest.length?`<details class="more" data-more="${g.id}"${ui()["more-"+g.id]?" open":""}><summary><b>Ещё ${g.rest.length} для справки</b><span class="wide">: ${esc(g.rest.map(m=>m.name).join(", "))}</span></summary><div class="rest">${g.rest.map(m=>rowHtml(m,now)).join("")}</div></details>`:""}</section>`).join("");
   for(const d of document.querySelectorAll("#blocks .row"))if(OPEN.has(d.dataset.id)){d.open=true;fillRow(d)}
 }
 function fillRow(d){
   const m=CARDS.get(d.dataset.id),box=d.querySelector(".dt");if(!m||box.childElementCount)return;
   const say=[m.strategic===null?null:`${sgn(m.strategic)} п. к${NB}режиму`,m.tactical===null?null:`${sgn(m.tactical)} п. к${NB}ближайшим дням`].filter(Boolean);
-  box.innerHTML=`<div>${m.series.length?`<div class="cap2">${esc(up1(m.unit||m.name))}</div><figure class="fig"></figure>`:'<p class="q">Истории у этого показателя нет: он живёт минутами.</p>'}</div><div><p>${esc(up1(m.what))}.</p>${m.vote?`<p>Балл ${sc(m.score)}: ${esc(V.scoreWord(m.score))}.${say.length?` Вклад: ${say.join(", ")}.`:""}${m.rule?` ${m.strategic===null?up1(m.rule.why):`Для режима правило берёт ${sc(m.rule.score)}: ${esc(m.rule.why)}`}.`:""}</p>`:'<p>Справочный: в расчёт доли не входит.</p>'}${m.warn.map(x=>`<p>${esc(x)}</p>`).join("")}${m.note?`<p class="q">Как считается. ${esc(m.note)}</p>`:""}<p class="q">Наблюдение ${esc(ago(m.at,clock()))}. ${links(m.url)}</p></div>`;
+  box.innerHTML=`<div>${m.series.length?`<div class="cap2">${esc(up1(m.unit||m.name))}</div><figure class="fig"></figure>`:'<p class="q">Истории у этого показателя нет: он живёт минутами.</p>'}</div><div><p>${esc(up1(m.what))}.</p>${m.vote?`<p>Балл ${sc(m.score)}: ${esc(V.scoreWord(m.score))}.${say.length?` Вклад: ${say.join(", ")}.`:""}${m.rule?.why?` ${esc(up1(m.rule.why))}.`:""}</p>`:'<p>Справочный: в расчёт доли не входит.</p>'}${m.warn.map(x=>`<p>${esc(x)}.</p>`).join("")}${m.note?`<p class="q">${esc(m.note)}</p>`:""}<p class="q">Наблюдение ${esc(ago(m.at,clock()))}. ${links(m.url)}</p></div>`;
   const f=box.querySelector(".fig");if(f)draw(f,()=>detail(m,{w:f.clientWidth,phone:PHONE()}));
 }
 /* РЕЗУЛЬТАТ */
@@ -170,8 +170,8 @@ function renderLog(now=clock()){
 /* ДАННЫЕ */
 const SRC_WORD={ok:"работает",partial:"частично",stale:"устарел",fail:"не отвечает",mock:"пробный"};
 function renderSources(now=clock()){
-  const D=V.dataOf(SNAP,now),el=$("sources"),when=s=>`наблюдение ${esc(ago(s.observed,now))}, загружено ${esc(ago(s.fetched,now))}`,src=s=>`<div><b><i class="led ${s.state==="ok"?"":s.state==="fail"?"bad":"warn"}"></i>${esc(s.id)}</b> <span class="q">${SRC_WORD[s.state]}</span><p>${when(s)}${s.error&&!s.legs.length?`. ${esc(s.error)}`:""}</p>${s.legs.length?`<p>${s.legs.map(l=>`${esc(l.name)}: ${l.ok?"работает":`не отвечает${l.error?` (${esc(l.error)})`:""}`}`).join("; ")}</p>`:""}<p>${links(s.urls)}</p></div>`;
-  el.innerHTML=`<div class="hd"><h2>Можно ли верить данным</h2><p>${D.live} из ${D.total} ${plural(D.total,"источника","источников","источников")} отвечают, снимок ${esc(D.age)}</p></div><ul class="warnl">${[...D.reasons.map(x=>`Качество снижено: ${x}`),...D.notes].map(x=>`<li>${esc(x)}.</li>`).join("")||"<li style=\"padding-left:0\">Оговорок нет: все голосующие показатели на месте и свежие.</li>"}</ul>${D.coverage.length?`<p class="zero">Полнота данных: ${D.coverage.map(c=>`${esc(c.label)} ${c.pct}${NB}%`).join(", ")}.</p>`:""}<details class="more" data-more="sources"${ui()["more-sources"]?" open":""}><summary><b>Все источники</b>${D.bad.length?`, с замечаниями: ${D.bad.length}`:""}</summary><div class="src">${[...D.bad,...D.sources.filter(s=>!D.bad.includes(s))].map(src).join("")}</div></details>`;
+  const D=V.dataOf(SNAP,now),el=$("sources"),more=D.items.flatMap(x=>x.more),when=s=>`наблюдение ${esc(ago(s.observed,now))}, загружено ${esc(ago(s.fetched,now))}`,src=s=>`<div><b><i class="led ${s.state==="ok"?"":s.state==="fail"?"bad":"warn"}"></i>${esc(s.id)}</b> <span class="q">${SRC_WORD[s.state]}</span><p>${when(s)}${s.error&&!s.legs.length?`. ${esc(s.error)}`:""}</p>${s.legs.length?`<p>${s.legs.map(l=>`${esc(l.name)}: ${l.ok?"работает":`не отвечает${l.error?` (${esc(l.error)})`:""}`}`).join("; ")}</p>`:""}<p>${links(s.urls)}</p></div>`;
+  el.innerHTML=`<div class="hd"><h2>Можно ли верить данным</h2><p>${D.live} из ${D.total} ${plural(D.total,"источника","источников","источников")} отвечают, снимок ${esc(D.age)}</p></div><p class="sum">${esc(D.answer)}</p>${D.items.length?`<ul class="warnl">${D.items.map(x=>`<li>${esc(x.text)}.</li>`).join("")}</ul>`:""}${D.coverage.length?`<p class="zero">Полнота данных: ${D.coverage.map(c=>`${esc(c.label)} ${c.pct}${NB}%`).join(", ")}.</p>`:""}${more.length?`<details class="more" data-more="notes"${ui()["more-notes"]?" open":""}><summary><b>Подробности оговорок</b></summary>${more.map(x=>`<p class="zero">${esc(x)}.</p>`).join("")}</details>`:""}<details class="more" data-more="sources"${ui()["more-sources"]?" open":""}><summary><b>Все источники</b>${D.bad.length?`, с замечаниями: ${D.bad.length}`:""}</summary><div class="src">${[...D.bad,...D.sources.filter(s=>!D.bad.includes(s))].map(src).join("")}</div></details>`;
 }
 
 /* УПРАВЛЕНИЕ */

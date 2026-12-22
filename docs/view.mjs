@@ -186,9 +186,9 @@ export function blockRows(S){
       muted:off.filter(f=>fin(fam[f])).map(f=>({name:nameOf(card(f).id,card(f).name||f),score:fam[f]}))};
   });
 }
-// Балл правила рядом с баллом карточки: сеть, биржи, оценку и тренд правило считает само.
-const RULE_WHY={valuation:"«дёшево» — по двум окнам сразу",trend:"тренд — по закрытому дню",network:"мощность — по 30-дневным средним",exchange_supply:"биржи — по остатку монет"};
-export const ruleScore=(S,m)=>{const L=liveIn(S),s=L&&m&&m.vote&&m.strategic?L.families[m.block]?.[m.family]:null;return!fin(s)?null:muted(S).includes(m.family)?{score:s,why:"в режиме не голосует, только подтверждает разворот"}:s!==m.score?{score:s,why:m.family==="trend"&&m.score===-2&&s===-1?"ниже 200-недельной средней — тоже −1":RULE_WHY[m.family]||""}:null};
+// БАЛЛ ПРАВИЛА. Сеть, оценку и тренд правило считает само, и строка показателя показывает его балл; у запаса на биржах голоса
+// в режиме нет. null — карточка и правило согласны.
+export const ruleScore=(S,m)=>{const L=liveIn(S),s=L&&m&&m.vote&&m.strategic?L.families[m.block]?.[m.family]:null;return!fin(s)?null:muted(S).includes(m.family)?{score:s,why:"в режиме не голосует, только подтверждает разворот"}:s!==m.score?{score:s}:null};
 
 // Копия дерева режима — только для подсказок «что изменит долю». Ей верят, пока она на этом же снимке воспроизводит
 // кандидата сервера; иначе подсказки называют соседние ступени без условий.
@@ -215,11 +215,17 @@ export function floorOf(S){
   return{rung,level:rung?(fin(f.level_pct)?f.level_pct:FL[rung-1]):null,next:rung<FL.length?FL[rung]:null};
 }
 const capState=S=>{const c=S.decision?.inputs?.capitulation_floor;return isObj(c)&&c.active===true&&Number.isInteger(c.clear_fixes)&&Number.isInteger(c.need)&&c.need>0?c:null};
+// СБОЙ НА РЫНКЕ: слова — как у бота и у сигнала «Сбой рынка», причина — из решения (integrity.by). Нет причины — названы обе.
+export function failureOf(S){
+  if(!S?.override)return null;
+  const by=S.decision?.inputs?.integrity?.by??liveIn(S)?.detectors?.integrity?.by,ins=String(det(S,"integrity").inputs??""),bp=Number(/spread (\d+) б\.п\./.exec(ins)?.[1]??NaN),coins=[...String(met(S,"stablecoin_peg").delta??"").matchAll(/([A-Z]{3,5}) ([\d.]+)/g)].map(x=>[x[1],Number(x[2])]).sort((a,b)=>Math.abs(b[1]-1)-Math.abs(a[1]-1));
+  return{title:"Сбой на рынке",cause:by==="depeg"?`${coins[0]&&Math.abs(coins[0][1]-1)>=.01?`${coins[0][0]} стоит ${num(coins[0][1],2)}${NB}$ вместо одного`:"стейблкоин потерял привязку к доллару"}`:by==="dispersion"?`цены на биржах разошлись${fin(bp)&&bp>=100?` на${NB}${pc(bp/100,1)}`:""}`:"цены на биржах разошлись или стейблкоин потерял привязку к доллару"};
+}
 export function reasonOf(S,now){
   const D=S.decision||{},t=D.target_pct,base=fin(D.base_target_pct)?D.base_target_pct:null,s=S.regime?.strategic,b=arr(D.binding_overlays),F=factsOf(S),out=[];
   if(!fin(t))return{title:"Почему доля скрыта",lines:[],regime:s,base:null,floor:null};
   const lifted=base!==null&&t!==base,title=lifted?`Почему ${pc(t)}, а${NB}не${NB}${pc(base)}`:`Почему ${pc(t)}`;
-  if(s==="emergency")return{title,lines:["Цены на биржах разошлись или стейблкоин потерял привязку к доллару. Пока сбой не пройдёт, держать BTC нельзя."],regime:s,base,floor:null};
+  if(s==="emergency")return{title,lines:[`${cap1(failureOf({...S,override:true}).cause)}. Пока сбой не пройдёт, держать BTC нельзя.`],regime:s,base,floor:null};
   if(known(s)&&base!==null)out.push(`${REG[s].say}. Режим ${reg(s)}${lifted?" сам по себе даёт":" — это"} ${pc(base)}.`);
   let floor=null;
   if(b.includes("recovery_floor")){const fl=floorOf(S);floor="recovery_floor";out.push(`Но BTC дёшев и есть признаки разворота — ${F.hits} из${NB}3. Поэтому доля не меньше ${pc(fl.level??t)}: это пол восстановления${fl.rung&&!legacy(S)?`, ступень ${fl.rung} из${NB}${FL.length}`:""}.`)}
@@ -419,27 +425,27 @@ export const IND={
   stablecoin_regime:{t:"Объём стейблкоинов",p:"сколько «долларов» внутри криптосистемы можно потратить на покупки",s:["млрд $",v=>num(v/1e9)],r:two(/^30д ([-\d.]+)% · 90д ([-\d.]+)%/,(a,b)=>`за 30 дней ${P(a)}, за 90 ${P(b)}`)},
   exchange_supply:{t:"Запас биткоинов на биржах",p:"растёт — монеты несут продавать, падает — уносят на хранение",s:["млн BTC",v=>num(v/1e6,2)],r:two(/^netflow 7д ([-+\d.,]+(?: тыс\.| млн)?) BTC · резерв 90д ([-\d.]+)%/,(a,b)=>`за 7 дней ${signed(a)}${NB}BTC, за 90 ${P(b)}`)},
   exchange_netflow_30d:{t:"Приток биткоинов на биржи за месяц",p:"чистое движение монет на биржи и с бирж",s:["тыс. BTC",v=>sgn(v/1e3)]},
-  institutional_quality:{t:"Позиции фондов на CME",p:"покупают ли институционалы направленно или зарабатывают на арбитраже (отчёт CFTC)",s:["чистая позиция управляющих, % рынка",v=>pc(v,1)],r:two(/^asset mgr ([-\d.]+)% OI · lev\. net short ([-\d.]+)% OI/,(a,b)=>`управляющие ${P(a)} рынка, хедж-фонды ${P(-b)}`)},
-  us_spot_premium:{t:"Премия американских бирж",p:"покупают ли биткоин дороже именно в США",r:()=>"Coinbase к другим биржам США"},
+  institutional_quality:{t:"Позиции фондов на CME",p:"покупают ли институционалы направленно или зарабатывают на арбитраже (отчёт CFTC)",s:["чистая позиция управляющих, % рынка",v=>pc(v,1)],r:(d,m,S)=>{const x=S.rule_facts?.institutional;return fin(x?.managers_4w_pp)&&fin(x?.hedge_shorts_4w_pp)?`за 4 недели управляющие ${S1(x.managers_4w_pp)}${NB}п.п., короткие позиции хедж-фондов ${S1(x.hedge_shorts_4w_pp)}`:two(/^asset mgr ([-\d.]+)% OI · lev\. net short ([-\d.]+)% OI/,(a,b)=>`управляющие ${P(a)} рынка, хедж-фонды ${P(-b)}`)(d)}},
+  us_spot_premium:{t:"Премия американских бирж",p:"покупают ли биткоин дороже именно в США",r:()=>`Coinbase к другим биржам США, до ±8 — норма`},
   mvrv_cycle:{t:"Оценка рынка биткоина (MVRV)",p:"цена к средней цене покупки всех монет — мера накопленной прибыли рынка",s:["цена к средней цене покупки",v=>num(v,2)],v:(v,m)=>fin(m.value_num)?m.value_num>50?`дороже, чем в ${num(m.value_num)}${NB}% дней`:`дешевле, чем в ${share(m.value_num)}${NB}% дней`:typo(v),r:two(/^MVRV ([\d.]+) · Δ90д ([-\d.]+)%/,(a,b)=>`MVRV ${N(a,2)}, за 90 дней ${P(b)}`)},
   sth_pricing:{t:"Цена к средней цене покупки недавних держателей",p:"ниже единицы — недавние покупатели в убытке, это типично для медвежьей фазы",s:["средняя цена покупки недавних, $",v=>num(v)],r:two(/\$([\d,]+)/,a=>`их средняя цена — ${num(Number(a.replaceAll(",","")))}${NB}$`)},
   realized_pnl:{t:"Продают в прибыль или в убыток",p:"устойчивые продажи в убыток — признак капитуляции (SOPR)",s:["SOPR за сутки",v=>num(v,3)],v:v=>{const x=Number(v);return fin(x)?x<1?`в убыток, ${num((1-x)*100,1)}${NB}%`:`в прибыль, ${num((x-1)*100,1)}${NB}%`:typo(v)},r:two(/LTH-SOPR ([\d.]+)/,a=>`давние держатели: ${Number(a)<1?`убыток ${num((1-Number(a))*100)}`:`прибыль ${num((Number(a)-1)*100)}`}${NB}%`)},
-  network_security:{t:"Мощность сети и сложность майнинга",p:"устойчивое падение: майнеры выключают оборудование и продают монеты",s:["EH/s",v=>num(v/1e18)],r:two(/^hashrate 90д ([-\d.]+)% · difficulty 90д ([-\d.]+)%/,(a,b)=>`за 90 дней мощность ${P(a)}, сложность ${P(b)}`)},
-  hash_ribbons:{t:"Тренд мощности сети",p:"классический признак конца капитуляции майнеров",s:["EH/s",v=>num(v/1e18)],v:v=>two(/([\d.]+)$/,a=>`30 дней к 60: ${N(a,3)}`)(v)??typo(v),r:d=>/инвертирована/.test(d)?"капитуляция майнеров":typo(d)},
+  network_security:{t:"Мощность сети и сложность майнинга",p:"устойчивое падение: майнеры выключают оборудование и продают монеты",s:["эксахешей в секунду",v=>num(v/1e18)],r:two(/^hashrate 90д ([-\d.]+)% · difficulty 90д ([-\d.]+)%/,(a,b)=>`за 90 дней мощность ${P(a)}, сложность ${P(b)}`)},
+  hash_ribbons:{t:"Тренд мощности сети",p:"снижается — майнеры выключают оборудование; перелом вверх обычно бывает в конце капитуляции",s:["эксахешей в секунду",v=>num(v/1e18)],v:(v,m)=>fin(m.value_num)?m.value_num<1?"снижается":"растёт":typo(v),f:m=>fin(m.value_num)?`средняя за 30 дней на ${pc(Math.abs(m.value_num-1)*100,1)} ${m.value_num<1?"ниже":"выше"} 60-дневной${two(/крест (\d+) дн/,n=>`, перелом ${days(Number(n))} назад`)(m.delta??"")??""}`:null},
   fee_pressure:{t:"Комиссии в сети биткоина",p:"спрос на место в блоках",v:v=>two(/^([\d.]+) sat/,a=>`${a} ${plural(Number(a),"сатоши","сатоши","сатоши")} за${NB}байт`)(v)??typo(v),r:two(/([-+\d.]+)%/,a=>`следующий пересчёт сложности ${P(a)}`)},
   network_activity:{t:"Активность сети биткоина",p:"сколько адресов и транзакций реально работает в сети",s:["активных адресов, тыс.",v=>num(v/1e3)],r:two(/^адреса ([-\d.]+)% · tx ([-\d.]+)%/,(a,b)=>`адреса ${P(a)}, транзакции ${P(b)}`)},
-  miner_regime:{t:"Доходность майнинга",p:"сколько майнеры зарабатывают на единицу мощности",s:["$ за PH/s в сутки",v=>num(v*1e15,1)],r:two(/30д ([-\d.]+)%/,a=>`за 30 дней ${P(a)}`)},
-  trend_regime:{t:"Тренд цены биткоина",p:"положение цены относительно её долгосрочных средних",s:["BTC, $",v=>num(v)],v:v=>({"ниже 200W":"ниже 200-недельной средней"})[v]??typo(v).replace(/20W/g,"20-недельной").replace(/200W/g,"200-недельной").replace(/200D/g,"200-дневной"),r:two(/200D ([-\d.]+)%/,a=>`к 200-дневной средней ${P(a)}`)},
+  miner_regime:{t:"Доходность майнинга",p:"сколько майнеры зарабатывают на единицу мощности",s:["$ за петахеш в сутки",v=>num(v*1e15,1)],r:two(/30д ([-\d.]+)%/,a=>`за 30 дней ${P(a)}`)},
+  trend_regime:{t:"Тренд цены биткоина",p:"положение цены относительно её долгосрочных средних",s:["BTC, $",v=>num(v)],r:two(/200D ([-\d.]+)%/,a=>`к 200-дневной средней ${P(a)}`)},
   drawdown:{t:"Падение от исторического максимума",p:"на какой стадии цикла находится рынок",s:["BTC, $",v=>num(v)],r:()=>""},
   carry_regime:{t:"Стоимость плеча",p:"сколько стоит держать длинную позицию с плечом",r:two(/^funding ([-+\d.]+)%\/8ч · basis ([-\d.]+)%/,(a,b)=>`ставка ${spc(Number(a),3)} за 8 часов, фьючерс ${P(b)} годовых`)},
   funding:{t:"Ставка финансирования",p:"кто переплачивает за плечо: плюс — покупатели, минус — продавцы",v:v=>two(/([-+\d.]+)%/,a=>`${spc(Number(a),3)} за 8 часов`)(v)??typo(v),r:two(/(\d+)/,a=>`${a} ${plural(Number(a),"площадка","площадки","площадок")}`)},
-  oi_quality:{t:"Открытый интерес по фьючерсам",p:"растёт ли плечо в системе вместе с ценой",s:["тыс. BTC",v=>num(v/1e3)],v:v=>typo(v).replace(/OI/g,"плечо").replace("плечо стабилен","плечо стабильно"),r:two(/^цена 7д ([-\d.]+)% · OI ([-\d.]+)%(?:.*охват (\d+)%)?/,(a,b,c)=>`за 7 дней цена ${P(a)}, позиции ${P(b)}${c?`; видно ${c}${NB}% рынка`:""}`)},
+  oi_quality:{t:"Открытый интерес по фьючерсам",p:"растёт ли плечо в системе вместе с ценой",s:["тыс. BTC",v=>num(v/1e3)],r:two(/^цена 7д ([-\d.]+)% · OI ([-\d.]+)%(?:.*охват (\d+)%)?/,(a,b,c)=>`за 7 дней цена ${P(a)}, позиции ${P(b)}${c?`; видно ${c}${NB}% рынка`:""}`)},
   oi_purge_24h:{t:"Открытый интерес за сутки",p:"резкий сброс вместе с ценой — каскад ликвидаций",v:v=>pct(v)??typo(v),r:d=>{const x=pct(d);return x?`цена ${x}`:typo(d)}},
-  realized_volatility:{t:"Волатильность биткоина за 30 дней",p:"насколько сильно цена колебалась в последний месяц",s:["годовая волатильность",v=>pc(v)],v:v=>`${typo(v)} годовых`,r:d=>rankWord(d,`2${NB}года`)},
-  options_vol:{t:"Волатильность опционов",p:"во сколько рынок оценивает страховку от движения цены",s:["индекс DVOL",v=>num(v)],v:v=>({"напряжение / сжатая пружина":"страховка дорогая","лёгкое напряжение":"страховка дороже обычного"})[v]??typo(v),r:two(/^DVOL ([\d.]+) · put-call IV ([-+\d.]+)/,(a,b)=>`DVOL ${N(a,1)}, защита от падения ${Number(b)>=0?"дороже":"дешевле"} на${NB}${N(Math.abs(Number(b)),1)}`)},
+  realized_volatility:{t:"Волатильность биткоина за 30 дней",p:"насколько сильно цена колебалась в последний месяц",s:["годовая волатильность",v=>pc(v)],v:v=>`${typo(v)} годовых`,r:(d,m)=>rankWord(d,`2${NB}года`)+(m.score<0&&/^([0-9]|[1-4]\d)-й/.test(d)?": подозрительно тихо":"")},
+  options_vol:{t:"Волатильность опционов",p:"во сколько рынок оценивает страховку от движения цены",s:["индекс DVOL",v=>num(v)],r:two(/^DVOL ([\d.]+) · put-call IV ([-+\d.]+)/,(a,b)=>`DVOL ${N(a,1)}, защита от падения ${Number(b)>=0?"дороже":"дешевле"} на${NB}${N(Math.abs(Number(b)),1)}`)},
   vol_risk_premium:{t:"Ожидаемая волатильность минус прошлая",p:"дороже или дешевле обычного рынок продаёт страховку",v:v=>two(/([-+\d.]+)/,a=>`${S1(a)}${NB}п.п.`)(v)??typo(v),r:two(/RV30 ([\d.]+)/,a=>`прошлая за 30 дней ${N(a,1)}${NB}%`)},
   options_structure:{t:"Ближние опционы к дальним",p:"плюс — рынок ждёт движения прямо сейчас",r:two(/([\d.]+)$/,a=>`опционов на падение ${N(a,2)} на один на рост`)},
-  spot_integrity:{t:"Согласованность цен на биржах",p:"расходятся ли цены между площадками — признак сбоя рынка",v:v=>`разброс ${typo(v)}`,r:two(/^USD ([\d.—]+) · USDT ([\d.—]+)/,(a,b)=>`в долларах ${a}, в USDT ${b}${NB}б.п.`)},
+  spot_integrity:{t:"Согласованность цен на биржах",p:"расходятся ли цены между площадками — признак сбоя рынка",v:v=>`разброс ${typo(v)}`,r:two(/^USD ([\d.—]+) · USDT ([\d.—]+)/,(a,b)=>`норма — до 50: в долларах ${a}, в USDT ${b}`)},
   volume_confirmation:{t:"Объём торгов биткоином",p:"подкреплено ли движение цены реальным оборотом",s:["млрд $ в сутки",v=>num(v/1e9,1)],r:two(/^цена 30д ([-\d.]+)% · объём ([-\d.]+)%/,(a,b)=>`за 30 дней цена ${P(a)}, объём ${P(b)}`)},
   stablecoin_peg:{t:"Привязка стейблкоинов к доллару",p:"держат ли USDT и USDC курс один к одному",v:v=>two(/([\d.]+)%/,a=>`отклонение ${pc(Number(a),2)}`)(v)??typo(v),r:d=>typo(d)},
 };
@@ -452,25 +458,110 @@ export const shortOf=(id,fallback)=>SHORT[id]||nameOf(id,fallback);
 export const sc=v=>sgn(v,Number.isInteger(v)?0:1);
 // Слово балла: полшага входят в расчёт полным весом, поэтому «слабо», а не «нейтрально».
 export const scoreWord=s=>{if(s==null||!fin(s))return"нет данных";const a=Math.abs(s);return a<.25?"нейтрально":s>0?(a>=1.5?"сильно за":a>=1?"за":"слабо за"):a>=1.5?"сильно против":a>=1?"против":"слабо против"};
-// Средняя доходность после «дёшево» стоит на трёх эпизодах — без этого число выглядит надёжнее, чем есть.
-const NOTE_FIX={mvrv_cycle:t=>t.replace("(реконструкция 2019–2026: +27.7% в среднем за 90д)","(реконструкция 2019–2026: три дна, 129 дней; в среднем +27.7% за 90 дней, рост после 65% дней)")};
+// СЛОВА ДВИЖКА → слова страницы. Ключи — ровно то, что печатает сборщик: page-view-test сверяет их с его текстом, и новое слово
+// без перевода роняет тест.
+const flat="без явного перекоса";
+export const WORDS={
+  liquidity_regime:{"расширение":"растёт","сжатие":"сжимается","нейтрально":"нейтрально"},
+  financial_conditions:{"смягчение":"смягчаются","ужесточение":"ужесточаются","смешанно":"нейтрально"},
+  system_stress:{"спокойно":"спокойно","напряжение":"напряжение","нейтрально":"нейтрально"},
+  etf_regime:{"устойчивый приток":"устойчивый приток","устойчивый отток":"устойчивый отток","слабый приток":"слабый приток","смешанно":flat},
+  stablecoin_regime:{"расширение":"растёт","сжатие":"сокращается","замедление":"рост замедлился","стабильно":"стабильно"},
+  exchange_supply:{"сокращается":"сокращается","растёт":"растёт","сбалансировано":flat},
+  institutional_quality:{"направленный спрос подтверждён":"покупают в расчёте на рост","ETF-поток частично похож на basis trade":"покупки похожи на арбитраж","управляющие сокращают длинную позицию":"управляющие сокращают позиции","смешанное позиционирование":flat},
+  mvrv_cycle:{"нет данных оценки":"нет данных"},
+  network_security:{"усиливается":"устойчива","ослабевает":"снижается","стабильна":"устойчива"},
+  network_activity:{"расширяется":"растёт","сжимается":"падает","стабильна":"как обычно"},
+  miner_regime:{"устойчива":"растёт","нейтрально":"без больших перемен","стресс":"падает"},
+  trend_regime:{"выше 20W и 200D":"выше 20-недельной и 200-дневной средних","смешанный тренд":"между 20-недельной и 200-дневной средними","ниже среднесрочных опор":"ниже 20-недельной и 200-дневной средних","ниже 200W":"ниже 200-недельной средней"},
+  carry_regime:{"спокойно":"спокойно","напряжение":"напряжение","перегрето / стресс":m=>{const x=/^funding ([-+\d.]+)%\/8ч · basis ([-\d.]+)%/.exec(m.delta??"");return!x?"напряжение":Number(x[1])>.02||Number(x[2])>=20?"плечо перегрето":Number(x[2])<0?"фьючерс дешевле биткоина":"за плечо платят продавцы"}},
+  oi_quality:{"цена ↓, OI ↑":"цена падает, а плечо растёт","рост на быстром наборе OI":"цена растёт на новом плече","очистка OI на падении":"лишнее плечо сброшено","OI стабилен":"плечо стабильно","смешанная динамика":flat,"история накапливается":"история ещё копится"},
+  // Дорогая страховка и мёртвая тишина дают один и тот же минус: их различают наклон опционов и собственная история DVOL.
+  options_vol:{"спокойно":"спокойно","лёгкое напряжение":"напряжение","напряжение / сжатая пружина":m=>{const x=/^DVOL ([\d.]+) · put-call IV ([-+\d.]+)/.exec(m.delta??""),mid=median(objs(m.series).map(p=>p.v).filter(fin));return!x?"напряжение":Number(x[2])>10||mid!==null&&Number(x[1])>=mid?"страховка дорогая":mid===null?"напряжение":"подозрительно тихо"}},
+  volume_confirmation:{"рост подтверждён объёмом":"рост подтверждён объёмом","продажи подтверждены объёмом":"продажи подтверждены объёмом","боковой режим":"цена почти не меняется","движение без сильного подтверждения":"объём не подтверждает движение"},
+  stablecoin_peg:{"неполное покрытие":"нет цены одной из двух монет"},
+};
+// ПОКАЗАТЕЛИ, КОТОРЫЕ ПРАВИЛО СЧИТАЕТ САМО. Слово — по баллу правила, число — то, по которому он посчитан (rule_facts; у снимка
+// без этого поля — входы последнего решения, пока балл тот же). Чужое число рядом с баллом спорит с ним: 22.12.2026 строка
+// показывала «ослабевает, −15,4 %» и балл 0.
+const PP=v=>fin(v)?spc(v,1):"—",toMa=(c,m)=>fin(c)&&fin(m)&&m>0?(c/m-1)*100:null;
+function ruleFacts(S,fam,score){
+  const x=S.rule_facts?.[fam],y=S.monitoring?.v3_candidate?.inputs?.families?.[fam];
+  if(isObj(x)&&x.score===score)return x;if(!isObj(y)||y.v3!==score)return null;
+  return fam==="network"?{hashrate_pct:y.hashrate_30d_change_pct,difficulty_pct:y.difficulty_90d_change_pct}:{to_200d_pct:toMa(y.close,y.ma_200d),to_200w_pct:toMa(y.close,y.ma_200w)};
+}
+const OWN={
+  network:(S,m,s)=>{const x=ruleFacts(S,"network",s);return{value:s>-.5?"устойчива":s>-1.5?"снижается":"резко падает",fact:x&&`за 90 дней мощность ${PP(x.hashrate_pct)}, сложность ${PP(x.difficulty_pct)}`}},
+  trend:(S,m,s)=>{const x=ruleFacts(S,"trend",s),below=x&&fin(x.to_200w_pct)?x.to_200w_pct<0:m.value==="ниже 200W";return{value:WORDS.trend_regime[s>=2?"выше 20W и 200D":s>=0?"смешанный тренд":below?"ниже 200W":"ниже среднесрочных опор"],fact:x&&`закрытие к 200-дневной средней ${PP(x.to_200d_pct)}`}},
+  // «Дёшево» требует согласия двух окон, поэтому показано то, в котором биткоин дороже.
+  valuation:(S,m)=>{const F=factsOf(S);if(F.p===null)return null;const p=F.p<=50&&F.two?Math.max(F.p,F.deep):F.p;const say=x=>x>50?`дороже, чем в${NB}${share(100-x)}${NB}% дней`:`дешевле, чем в${NB}${share(x)}${NB}% дней`,also=x=>(x>50)===(p>50)?`в${NB}${share(x>50?100-x:x)}${NB}%`:say(x),four="за четыре года",all="за всю историю",mv=two(/^MVRV ([\d.]+)/,a=>`MVRV ${N(a,2)}`)(m.delta??"");
+    return{value:say(p),fact:[F.two?p===F.p?`${four}, ${all} — ${also(F.deep)}`:`${all}, ${four} — ${also(F.p)}`:four,mv].filter(Boolean).join("; ")}},
+};
+// КАК СЧИТАЕТСЯ — коротко и без жаргона. Пояснения сборщика написаны языком методики и частью заперты вместе с правилом, поэтому
+// заменены здесь. Числа порогов — из набора правил или сверены с ним в page-view-test.
+const part=t=>()=>`Часть показателя «${IND[t].t}», отдельно не голосует.`;
+export const NOTES={
+  liquidity_regime:()=>"Баланс ФРС минус счёт Минфина и деньги, оставленные в ФРС на ночь. Изменения за 4 и 13 недель сравниваются с прошлыми пятью годами. Если за 13 недель стало меньше, балл не выше нуля. Другие центробанки не учтены.",
+  netliq_4w:part("liquidity_regime"),netliq_13w:part("liquidity_regime"),
+  financial_conditions:()=>"Изменения за 4 недели сравниваются с прошлыми. Доходность — за вычетом инфляции. Растут ставка и доллар — денег для риска меньше. Курс доллара ФРС публикует раз в неделю, поэтому он отстаёт на 3–11 дней: это не сбой.",
+  two_year:()=>"Доходность падает и когда ждут мягкой политики, и когда боятся рецессии. Поэтому в расчёт не идёт.",
+  system_stress:()=>"Три признака: надбавка за риск по слабым корпоративным облигациям, страховка на акции на месяц против трёх месяцев (VIX к VIX3M, выше единицы — паника) и колебания доходности 10-летнего госдолга США.",
+  macro_lens:()=>"Насколько похожи дневные ходы за 60 дней: 1 — ходят вместе, 0 — каждый сам по себе. Чем выше, тем важнее для биткоина мировые условия.",
+  tga_daily:()=>`Остаток на конец дня, с опозданием на сутки. В показателе «${IND.liquidity_regime.t}» стоит среднее за неделю: большой разрыв — движение, которого он ещё не видит.`,
+  g3_liquidity:()=>"Три баланса сложены в долларах. В балл идёт только ФРС, а этот ряд показывает, что делает остальной мир. Банк Японии публикует данные раз в месяц.",
+  gold_axis:()=>"Насколько похожи дневные ходы за 60 дней. Золото — по цене токена PAXG, она идёт за унцией с точностью до 0,3 %.",
+  etf_regime:()=>"Потоки каждого дня переведены в биткоины по цене того же дня. Суммы за 5 и 20 торговых дней сравниваются с прошлыми. Если за 20 дней деньги уходили, балл не выше нуля.",
+  etf_1d:()=>"Один день картины не меняет: правило смотрит на суммы за 5 и 20 дней.",etf_5d:part("etf_regime"),etf_20d:part("etf_regime"),
+  stablecoin_regime:()=>"Изменения за 30 и 90 дней сравниваются с последними четырьмя годами. Это деньги, готовые к покупке, а не сами покупки. Если за 90 дней объём сократился, балл не выше нуля.",
+  exchange_supply:()=>"Движение монет за 7 дней и изменение запаса за 90 сравниваются с последними четырьмя годами. Дни, когда биржи перекладывают монеты на свои же новые адреса, исключены. Часть движения — монеты ETF, поэтому с потоками в фонды показатель частично совпадает.",
+  exchange_netflow_30d:()=>"Насколько изменился запас бирж за 30 дней. Плюс — монет на биржах стало больше.",
+  institutional_quality:()=>"Отчёт CFTC выходит раз в неделю; правило смотрит, что изменилось за четыре недели. Плюс — управляющие покупают, а хедж-фонды не наращивают короткие позиции. Минус — управляющие продают или хедж-фонды наращивают короткие, пока в ETF идут деньги: это арбитраж, а не ставка на рост.",
+  us_spot_premium:()=>"Цена на Coinbase против средней из трёх: Kraken, Bitstamp и Gemini. Всё в долларах, USDT не участвует.",
+  mvrv_cycle:(S,m)=>`Процент — сколько прошлых дней биткоин по этой мере был дороже, чем сейчас. «Дёшево» — дешевле, чем в ${num(100-VAL.cheap_max_percentile)} % дней, сразу за четыре года и за всю историю; «дорого» — дороже, чем в ${num(VAL.expensive_min_percentile)} % дней за четыре года. Через 90 дней после «дёшево» цена была в среднем на 27,7 % выше, но это всего три дна, 129 дней с 2019 года.${two(/Δ90д ([-\d.]+)%/,a=>` Само отношение за 90 дней изменилось на ${P(a)}.`)(m.delta??"")??""}`,
+  sth_pricing:()=>"Недавние — те, чьи монеты двигались за последние пять месяцев. На растущем рынке от их средней цены отскакивают вверх, на падающем в неё упираются снизу.",
+  realized_pnl:()=>"Цена продажи к цене покупки по монетам, сменившим владельца, в среднем за 7 дней. Долго в убыток — идёт капитуляция, возврат в прибыль обычно её завершает.",
+  network_security:()=>"Правило сравнивает среднюю за последние 30 дней со средней 90 дней назад: за один день мощность скачет на 8 %. Падение больше 5 % — минус, больше 15 % — сильный минус. Рост плюса не даёт: он сам идёт за ценой.",
+  hash_ribbons:()=>"Признак запаздывает и всем известен, поэтому только для справки.",
+  fee_pressure:()=>"Комиссии скачут из-за разовых волн, не связанных с ценой, поэтому не голосуют.",
+  network_activity:()=>"Среднее за 30 дней против предыдущих 90, в сравнении с последними четырьмя годами. Адреса и переводы берутся у одного поставщика: разные считают их по-разному.",
+  miner_regime:()=>"Доход майнеров в долларах, делённый на мощность сети: последние 30 дней против предыдущих 30. Падение больше 10 % — минус, больше 30 % — сильный минус, рост больше 15 % — плюс.",
+  trend_regime:()=>"Правило берёт цену закрытия последних суток, а не текущую. Выше обеих средних, 20-недельной и 200-дневной, — сильный плюс, между ними — ноль, ниже обеих — минус.",
+  drawdown:()=>"Сама глубина падения не говорит, дорого сейчас или дёшево, поэтому не голосует.",
+  carry_regime:()=>"Две цены плеча: плата за бессрочный контракт раз в 8 часов, средняя по биржам, и надбавка фьючерса к биткоину в годовых. Умеренная цена — норма, поэтому плюса не бывает.",
+  funding:()=>"Этой платой покупатели и продавцы бессрочных контрактов обмениваются каждые 8 часов. Глубокий минус — топливо для рывка вверх, но само по себе не сигнал.",
+  oi_quality:(S,m)=>{const v=isObj(m.coverage?.venues)?Object.entries(m.coverage.venues).filter(([,x])=>fin(x)).sort((a,b)=>b[1]-a[1]):[],cme=m.coverage?.cme_btc;return`Открытые контракты в биткоинах и цена за 7 дней. Хуже всего, когда цена падает, а плечо растёт; когда падают оба, рынок очистился.${v.length?` Сейчас, тыс. BTC: ${v.map(([k,x])=>`${k} ${num(x/1e3)}`).join(", ")}.`:""}${fin(cme)?` На CME ещё ${num(cme/1e3)}, в балл они не входят.`:""}`},
+  oi_purge_24h:()=>"Открытые контракты в биткоинах против снимка сутки назад. Резко упали вместе с ценой — каскад ликвидаций уже прошёл.",
+  realized_volatility:()=>"По дневным ценам, в сравнении с последними двумя годами. Минус дают обе крайности: слишком бурно и слишком тихо. Спокойный рынок плюса не даёт.",
+  options_vol:()=>"DVOL — каких колебаний на месяц вперёд ждёт рынок опционов Deribit, в сравнении с двумя годами. Второе число — насколько защита от падения дороже ставки на рост. Минус дают обе крайности: паника и полная тишина.",
+  vol_risk_premium:()=>"Плюс — страховку продают дороже, чем рынок на деле колебался. Минус — движение вышло сильнее, чем ждали.",
+  options_structure:()=>`Ожидаемая волатильность по ближним опционам минус по дальним, биржа Deribit. Не голосует: почти повторяет показатель «${IND.options_vol.t}».`,
+  spot_integrity:()=>"Берётся худший из двух разбросов: между долларовыми парами и между парами к USDT. Доллар и USDT не смешиваются. Плюса не бывает.",
+  volume_confirmation:()=>"Оборот за последние 30 дней против предыдущих 30 и ход цены за то же время. Падение на растущем обороте — минус, рост на растущем — плюс. Оборот — Coinbase, запасной источник — Blockchain.com.",
+  stablecoin_peg:()=>"Худшее отклонение от одного доллара из двух монет. До 0,5 % — норма, от 1 % — сильный минус. Если цены одной монеты нет, балл не ставится.",
+};
+const noteOf=(S,m)=>{const f=NOTES[m.id];try{if(f)return typo(f(S,m))}catch{/* пояснение не роняет строку */}return typo(m.note??"")};
 const WORDLIKE=m=>m.vote&&m.value_num===m.score;
 export function indicator(S,m){
-  const d=IND[m.id]||{},safe=(f,x)=>{try{return f?f(x,m):null}catch{return null}},weak=WORDLIKE(m)&&Math.abs(m.score)===.5;
+  const d=IND[m.id]||{},safe=(f,x)=>{try{return f?f(x,m,S):null}catch{return null}},rule=ruleScore(S,m),card=fin(m.score)?m.score:null,score=rule&&!rule.why?rule.score:card;
+  const own=liveIn(S)&&m.vote&&m.strategic&&score!==null&&!rule?.why?safe(x=>OWN[x]?.(S,m,score),m.family):null,raw=String(m.value??""),w=WORDS[m.id]?.[raw],word=own?.value??(typeof w==="function"?safe(w,m):w)??safe(d.v,raw)??typo(m.value);
+  // Числа карточки остаются, пока карточка и правило согласны; чужих правилу чисел рядом с его баллом нет.
+  const told=own?.fact||(rule&&!rule.why&&m.family!=="valuation"?"":d.f?safe(()=>d.f(m))??"":m.delta?safe(d.r,String(m.delta))??typo(m.delta):"");
   // Слово движка при ±0,5 («нейтрально», «смешанно») спорит с баллом — на его месте числа, а без них — слово балла.
-  const told=m.delta?safe(d.r,String(m.delta))??typo(m.delta):"",value=weak?cap1(told||scoreWord(m.score)):cap1(safe(d.v,String(m.value??""))??typo(m.value)),fact=weak?"":told;
+  const weak=score!==null&&Math.abs(score)===.5&&(WORDLIKE(m)||!!own),value=weak?cap1(told||scoreWord(score)):cap1(word),fact=weak?"":told;
   const series=objs(m.series).map(p=>({t:T(p.t),v:p.v})).filter(p=>fin(p.t)&&fin(p.v));
-  return{id:m.id,name:nameOf(m.id,m.name),what:d.p||"",value:value||"—",fact,vote:!!m.vote,score:fin(m.score)?m.score:null,rule:ruleScore(S,m),stale:!!m.stale,at:m.observed_at,note:typo(NOTE_FIX[m.id]?NOTE_FIX[m.id](String(m.note??"")):m.note??""),url:urlsOf(m),source:m.source||"",series:series.length>1?series:[],unit:d.s?.[0]??"",fmt:d.s?.[1]??(v=>num(v,Math.abs(v)<10?2:0)),known:!!IND[m.id]&&(!m.delta||!d.r||safe(d.r,String(m.delta))!=null)};
+  return{id:m.id,name:nameOf(m.id,m.name),what:d.p||"",value:!value||value==="—"?"Нет данных":value,fact,vote:!!m.vote,score,card,rule,stale:!!m.stale,at:m.observed_at,note:noteOf(S,m),url:urlsOf(m),source:m.source||"",series:series.length>1?series:[],unit:d.s?.[0]??"",fmt:d.s?.[1]??(v=>num(v,Math.abs(v)<10?2:0)),known:!!IND[m.id]&&(!m.delta||!d.r||safe(d.r,String(m.delta))!=null)};
 }
 const urlsOf=o=>[...new Set([...arr(o?.source_urls),...arr(o?.urls),o?.source_url,o?.url].filter(u=>typeof u==="string"&&/^https:\/\//.test(u)))];
 export const linksOf=urlsOf;
-// Пять групп: голосующие — на виду, справочные — под раскрытием. Вклад — пункты блока, которые даёт балл показателя.
+// Пять групп: голосующие — на виду, справочные — под раскрытием. Вклад — пункты блока, которые даёт балл показателя. Краткосрочная
+// картина читает спрос, плечо и качество цены; у мировых условий и цикла краткосрочный балл есть, но ничего не решает.
+const TACT_BLOCKS=["demand","leverage","market"];
 export function marketOf(S){
   const L=liveIn(S),off=muted(S),warn=warnMap(S),fams=(b,h)=>{const own=h==="strategic"?L?.families[b]:null;return isObj(own)?own:isObj(S.blocks?.[b]?.[h]?.families)?S.blocks[b][h].families:{}},n=(b,h)=>Object.entries(fams(b,h)).filter(([f,v])=>fin(v)&&!(h==="strategic"&&off.includes(f))).length;
-  const weight=(m,h)=>{if(!m.vote||!m[h]||(h==="strategic"&&off.includes(m.family)))return null;const own=h==="strategic"&&L?fams(m.block,"strategic")[m.family]:null,s=fin(own)?own:m.score,k=n(m.block,h);return fin(s)&&k?50*s/k:null};
+  const weight=(m,h)=>{if(!m.vote||!m[h]||(h==="strategic"?off.includes(m.family):!TACT_BLOCKS.includes(m.block)))return null;const own=h==="strategic"&&L?fams(m.block,"strategic")[m.family]:null,s=fin(own)?own:m.score,k=n(m.block,h);return fin(s)&&k?50*s/k:null};
   return Object.keys(BLK).map(id=>{
     const all=objs(S.metrics).filter(m=>m.block===id).map(m=>({...indicator(S,m),strategic:weight(m,"strategic"),tactical:weight(m,"tactical"),warn:warn[m.id]||[]})),b=S.blocks?.[id],own=L&&fin(L.blocks[id])?L.blocks[id]:fin(b?.strategic?.score)?b.strategic.score:null,tac=fin(b?.tactical?.score)?b.tactical.score:null;
-    return{id,title:BLK[id],score:own,band:own===null?null:bandOf(own),tactical:tac,main:all.filter(m=>m.vote),rest:all.filter(m=>!m.vote)};
+    return{id,title:BLK[id],score:own,band:own===null?null:bandOf(own),tactical:TACT_BLOCKS.includes(id)?tac:null,main:all.filter(m=>m.vote),rest:all.filter(m=>!m.vote)};
   }).filter(g=>g.main.length||g.rest.length);
 }
 
@@ -497,17 +588,39 @@ export function detView(S){
 }
 export const alarms=S=>detView(S).filter(d=>!d.positive&&!d.reference&&(d.state==="fired"||d.state==="watch"));
 
-// ДАННЫЕ: можно ли им верить. Причины сниженного качества и предупреждения — словами сборщика.
-export const warnMap=S=>{const o={};for(const x of arr(S.data_warnings))for(const id of arr(x?.affects))if(x.text)(o[id]??=[]).push(tidy(x.text));return o};
+// ДАННЫЕ: можно ли им верить. Одна причина — один пункт: сборщик пишет об одном и том же переезде монет в трёх местах, страница
+// называет его раз и коротко. Его слова целиком — в подробностях (more). Незнакомый код печатается словами сборщика.
+const ownWord=s=>tidy(s).replace("«Биржевого предложения»","«Запаса биткоинов на биржах»").replace("«Биржевое предложение»",`«${IND.exchange_supply.t}»`);
+// Последний день, названный в текстах («21.12» или «21.12.2026»). На стыке годов январь новее декабря.
+function lastDay(texts){
+  const d=texts.flatMap(t=>[...String(t).matchAll(/(\d\d)\.(\d\d)(?!\d)/g)]).map(x=>({day:+x[1],mon:+x[2]})).filter(x=>x.mon>=1&&x.mon<=12&&x.day>=1&&x.day<=31),turn=d.some(x=>x.mon===12)&&d.some(x=>x.mon<6),k=x=>(turn&&x.mon<6?x.mon+12:x.mon)*32+x.day;
+  if(!d.length)return null;const x=d.reduce((a,b)=>k(b)>k(a)?b:a);return`${x.day}${NB}${MON_G[x.mon-1]}`;
+}
+const afterColon=t=>tidy(String(t).slice(String(t).indexOf(":")+1).trim());
+const CAUTION={
+  exchange:x=>{const d=x.filter(y=>/^exchange_migration/.test(y.code)),day=lastDay(d.map(y=>y.text));return d.length?`Биржи перекладывают монеты на новые адреса${day?` (последний раз ${day})`:""}, поэтому запас биткоинов на биржах пока приблизительный`:"Потоки и запас биткоинов на биржах у поставщика не сходятся, панель считает по запасу"},
+  daily_close_repaired:x=>`Дневная цена Coinbase в ${num(x[0].value)} ${plural(x[0].value,"случае","случаях","случаях")} разошлась с другими биржами, взята средняя из трёх`,
+  etf_issuer_mismatch:x=>`Потоки ETF${lastDay([x[0].text])?` за ${lastDay([x[0].text])}`:""} не сходятся с отчётами самих фондов`,
+  redundancy_lost:x=>x[0].alive===0?"Ни один источник потоков ETF не ответил":"Потоки ETF идут из одного источника, запасные не отвечают",
+  sources:x=>`Работают не полностью: ${afterColon(x[0].text)}`,
+  revisions:x=>`Поставщик пересчитал прошлые данные: ${afterColon(x[0].text)}`,
+};
+const cautionKey=c=>/^exchange_(migration|flow)/.test(c)?"exchange":c;
+export function cautionsOf(S){
+  const by=new Map(),add=(x,quality)=>{if(typeof x?.text!=="string"||!x.text)return;const k=Object.hasOwn(CAUTION,cautionKey(String(x.code)))?cautionKey(String(x.code)):`${x.code}|${x.text}`;if(!by.has(k))by.set(k,{raw:[],quality:false,affects:new Set()});const c=by.get(k);c.raw.push(x);c.quality||=quality;for(const id of arr(x.affects))c.affects.add(id)};
+  if(S.decision?.quality?.status==="degraded")for(const x of objs(S.quality_reasons))add(x,true);for(const x of objs(S.data_warnings))add(x,false);
+  return[...by].map(([k,c])=>{let text=null;try{text=CAUTION[k]?.(c.raw)??null}catch{/* слова сборщика */}const more=c.raw.map(x=>cap1(ownWord(x.text)));return{text:text&&!/undefined|NaN/.test(text)?text:more[0],more:text?more:more.slice(1),quality:c.quality,affects:[...c.affects]}});
+}
+export const warnMap=S=>{const o={};for(const c of cautionsOf(S))for(const id of c.affects)(o[id]??=[]).push(c.text);return o};
 const dataMissing=S=>{const m=S.scores?.critical_missing||{};return[...arr(m.strategic),...arr(m.tactical)].map(g=>String(g).split(" | ").map(id=>nameOf(id.trim(),met(S,id.trim()).name)).join(" или ")).join("; ")};
 const SRC_STATES=["ok","partial","stale","fail","mock"];
 // Источник, потерявший резерв (живых ног меньше двух), — «частично», даже если данные пришли.
 export const srcState=s=>{const k=SRC_STATES.includes(s?.state)?s.state:"fail",legs=arr(s?.legs);return k==="ok"&&legs.length&&legs.filter(l=>l?.state==="ok").length<2?"partial":k};
 export function dataOf(S,now){
   const src=Object.entries(isObj(S.sources)?S.sources:{}).map(([k,s])=>({id:k,state:srcState(s),observed:s?.observed_at,fetched:s?.fetched_at,error:typeof s?.error==="string"?s.error:"",legs:objs(s?.legs).map(l=>({name:l.name,ok:l.state==="ok",error:l.error||""})),urls:urlsOf(s)})),bad=src.filter(s=>s.state!=="ok"&&s.state!=="mock"),q=S.decision?.quality?.status,late=objs(S.metrics).filter(m=>m.vote&&m.stale).map(m=>nameOf(m.id,m.name));
-  const reasons=q==="degraded"?objs(S.quality_reasons).map(x=>x.text).filter(x=>typeof x==="string"&&x).map(tidy):[],notes=[...arr(S.data_warnings).filter(x=>x&&x.text).map(x=>tidy(x.text)),...(late.length?[`Доля посчитана на запоздавших данных: ${late.join(", ")}`]:[])],dead=src.filter(s=>s.state==="fail").length;
-  const quality=q==="paused"?"доля на паузе":reasons.length||late.length?"есть оговорка":"данные в порядке";
-  return{word:quality,ok:!reasons.length&&q!=="paused"&&!late.length,reasons,notes,sources:src,live:src.length-dead,total:src.length,bad,coverage:[["режим",S.scores?.coverage_strategic],["краткосрочная картина",S.scores?.coverage_tactical],["данные сети",S.scores?.onchain_coverage]].filter(x=>fin(x[1])).map(([l,v])=>({label:l,pct:Math.round(v*100)})),age:ago(S.generated_at,now)};
+  const items=[...cautionsOf(S),...(late.length?[{text:`Доля посчитана на запоздавших данных: ${late.join(", ")}`,more:[],quality:true,affects:[]}]:[])],dead=src.filter(s=>s.state==="fail").length,doubt=items.some(x=>x.quality)||q==="degraded";
+  const X=failureOf(S),quality=q==="paused"?"доля на паузе":X?"ценам верить нельзя":doubt?"есть оговорка":"данные в порядке",answer=q==="paused"?"Нет: доля на паузе.":X?`Источники отвечают, но ценам верить нельзя: ${X.cause}.`:!items.length?doubt?"Да, но сервер снизил оценку качества и причину не назвал.":"Да. Все голосующие показатели на месте и свежие.":items.length===1?"Да, с одной оговоркой.":"Да, с оговорками.";
+  return{word:quality,ok:!doubt&&!X&&q!=="paused",answer,items,sources:src,live:src.length-dead,total:src.length,bad,coverage:[["режим",S.scores?.coverage_strategic],["краткосрочная картина",S.scores?.coverage_tactical],["данные сети",S.scores?.onchain_coverage]].filter(x=>fin(x[1])).map(([l,v])=>({label:l,pct:Math.round(v*100)})),age:ago(S.generated_at,now)};
 }
 
 // ПАУЗА. «Сервер не публикует» — свежий запрос вернул тот же старый снимок; «вкладка не обновлялась» — запросы не проходили.
