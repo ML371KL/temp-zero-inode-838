@@ -2051,7 +2051,9 @@ const exSupply = (value, score, d, source, f, end = "2026-12-12") => card("excha
 const exMonth = (value, num, d, source, f, end = "2026-12-12") => card("exchange_netflow_30d", { family: "exchange_supply", vote: false, value, value_num: num, score: null, observed_at: `2026-12-${d}T00:00:00.000Z`, source, series: dailySeries(end, 30, f) });
 
 testAsync("переезд бирж: смена метода у голосующей карточки — не обновление данных и не пересчёт истории", async () => {
-  const OLD = ["coinmetrics", "Coin Metrics · остаток бирж"], NEW = ["Coin Metrics · без суток переезда бирж", "Coin Metrics · остаток бирж без суток переезда"];
+  // 13.12.2026 — сутки переезда, 22.12.2026 — широкий признак второй очереди: подписи сменились оба раза.
+  for (const [OLD, NEW] of [[["coinmetrics", "Coin Metrics · остаток бирж"], ["Coin Metrics · без суток переезда бирж", "Coin Metrics · остаток бирж без суток переезда"]],
+    [["Coin Metrics · без суток переезда бирж", "Coin Metrics · остаток бирж без суток переезда"], ["Coin Metrics · без переезда бирж", "Coin Metrics · остаток бирж без переезда"]]]) {
   const before = [exSupply("сокращается", 2, "12", OLD[0], MIGRATION_RAW), exMonth("-247 тыс. BTC", -247215, "12", OLD[1], (k) => -247215 + (k < 27 ? 300_000 : 0))];
   const sources = { coinmetrics: { state: "ok", source: "coinmetrics" } };
   // выкладка в ту же дату данных и выкладка, совпавшая со сдвигом даты
@@ -2073,6 +2075,7 @@ testAsync("переезд бирж: смена метода у голосующ�
     assert.match(lines, /Сутки переезда бирж на новые адреса — 10\.12\.2026 \(−206,1 тыс\. BTC\)[^\n]*— затронуты: «Запас биткоинов на биржах», «Приток биткоинов на биржи за месяц»/, lines);
     assert.match(lines, /Запас биткоинов на биржах: сбалансировано → растёт/, `следующая строка голосующей карточки — от значения нового метода: ${lines}`);
     assert.match(lines, /Приток биткоинов на биржи за месяц: \+26 тыс\. BTC → \+31 тыс\. BTC/, `и месячной — тоже: ${lines}`);
+  }
   }
 });
 

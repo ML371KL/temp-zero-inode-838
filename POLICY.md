@@ -214,6 +214,21 @@ target, so it ships only with the owner's approval. On the recorded live packet 
 the family moves +2 → +0.5, the demand block −12.5 → −31.25 (adverse band), recovery confirmations stay
 1/3 and the target stays 40% (capitulation floor).
 
+**Data repair, 2026-12-22: second wave of the exchange migration (Coin Metrics).** From 2026-12-16 Coinbase
+moves client coins in batches mixed with ordinary turnover (planned end 2027-01-19), so the share test misses
+them: 12-16 −60k BTC at a share of 0.43, 12-17 −98k at 0.60; on 12-21 the balance drops by 76k with zero net
+flow. Twelve exchanges with public addresses (DefiLlama) gained 1.6k BTC over 12-16…18 while Coin Metrics
+shows −244k. The family read +2 instead of 0. For 45 days after a day marked by the share test
+(`CM_MIGRATION_WINDOW_DAYS`) a wide test applies: a net flow of 30,000 BTC or more is a migration at any
+share, and a balance jump of 30,000 BTC or more beyond the flow is one too, in both directions (the flow of
+that day stays as measured, only the jump is removed; a jump towards the unlabelled balance is first netted
+against it). Only share-test days open or extend the window. Over the whole series since 2011 the wide test
+adds exactly 2026-12-16, 12-17 and 12-21; 2020-03, 2022-11 and 2026-12-03…05 stay untouched. The cost: a
+genuine net flow above 30k BTC inside the window is ignored too. Scoring code, lock digests and `policy_hash`
+are unchanged. On the 2026-12-22 packet the family moves +2 → 0, the demand block −18.75 → −43.75, the
+regime candidate transition → defensive; the target stays 40% (capitulation floor), where the unrepaired input
+would have raised it to 45% on the 12-23 fix.
+
 ## Forward/OOS evidence and pre-declared review
 
 The live snapshot stores an append-only, hash-chained decision log and daily as-collected evidence.
