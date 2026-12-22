@@ -337,6 +337,46 @@ export function nextOf(S,now){
     text:`${why?cap1(why)+". ":""}${wide?`Если цена останется ${num(lo/1e3)}${TO}${kusd(hi)}.`:loose?`При нынешней цене — ${dayName(m.at,now)}.`:"Если цена и данные не изменятся."}`};
 }
 
+// ПЕРВЫЙ ЭКРАН. Слово о рынке, одна фраза «почему столько», два направления доли и четыре факта. Всё — из тех же функций,
+// что разделы ниже: первый экран ничего не считает заново.
+export const MOOD={emergency:"bad",defensive:"bad",deteriorating:"warn",transition:"warn",unconfirmed_positive:"warn",constructive:"good"};
+export const moodOf=S=>{const s=S?.regime?.strategic;return Object.hasOwn(REG,s)?{word:REG[s].say,tone:MOOD[s]}:null};
+export function leadOf(S,now){
+  const R=reasonOf(S,now),t=S.decision?.target_pct;if(!fin(t))return"";
+  if(R.regime==="emergency")return R.lines[0]||"";
+  const own=known(R.regime)&&R.base!==null&&R.base!==t?`По рынку доля была бы ${pc(R.base)}, но `:"",say=x=>own?own+x:cap1(x).replace("поэтому она","поэтому доля");
+  if(R.floor==="capitulation_floor")return capState(S)?.clear_fixes?say(`BTC только выходит из зоны «исторически дёшево», и${NB}доля пока держится на${NB}${pc(t)}.`):say(`BTC исторически дёшев — поэтому она не${NB}ниже ${pc(t)}.`);
+  if(R.floor==="recovery_floor")return say(`BTC дёшев и${NB}есть признаки разворота — поэтому она не${NB}ниже ${pc(t)}.`);
+  return known(R.regime)?`Для такого рынка правила держат ${pc(t)} лимита.`:"";
+}
+// Из чего получилась доля: режим и то, что его поправило. Строка — имя, пояснение, сколько даёт.
+export function chainOf(S,now){
+  const R=reasonOf(S,now),D=S.decision||{},F=factsOf(S),out=[];if(!fin(D.target_pct))return out;
+  if(R.regime==="emergency")return[{name:"Сбой на рынке",text:R.lines[0]||"",value:pc(D.target_pct)}];
+  if(known(R.regime)&&R.base!==null)out.push({name:REG[R.regime].say,text:`Режим ${reg(R.regime)}`,value:pc(R.base)});
+  if(R.floor==="capitulation_floor"){const c=capState(S),I=isObj(D.inputs)?D.inputs:{},at={p:fin(I.mvrv_percentile)?I.mvrv_percentile:null,deep:I.mvrv_percentile_deep,two:fin(I.mvrv_percentile_deep)&&I.deep_window_used!==false};
+    out.push({name:c?.clear_fixes?"BTC был исторически дёшев":"BTC исторически дёшев",text:c?.clear_fixes?`Уже не${NB}так дёшев: до снятия пола ${days(c.need-c.clear_fixes)} из${NB}${c.need}`:at.p==null?"Нет данных об оценке":cap1(cheaper(at)),value:`не${NB}меньше ${pc(CAP)}`})}
+  else if(R.floor==="recovery_floor"){const fl=floorOf(S);out.push({name:"Есть признаки разворота",text:`${F.hits} из${NB}3, и BTC дёшев${fl.rung&&!legacy(S)?`. Ступень ${fl.rung} из${NB}${FL.length}`:""}`,value:`не${NB}меньше ${pc(fl.level??D.target_pct)}`})}
+  else if(F.rec==="good"&&F.shock==="fired")out.push({name:"Мировой шок",text:"Признаки разворота есть, но шок не даёт поднять долю",value:"—"});
+  return out;
+}
+// Куда доля может сдвинуться: next — путь при нынешней цене, если он посчитан, other — ближайшее условие в другую сторону.
+export function waysOf(S,now){
+  const t=S.decision?.target_pct;if(!fin(t)||legacy(S)||S.regime?.strategic==="emergency")return{next:null,other:null};
+  const N=nextOf(S,now),st=stepsOf(S,now).filter(x=>x.dir&&fin(x.pct)&&!x.weak&&x.pct!==t),of=x=>x?{dir:x.dir,pct:x.pct,more:!!x.more,text:`${x.title}${x.when?`. ${cap1(x.when)}`:""}.`}:null,verb=(dir,pct)=>`${dir==="dn"?"Сократить":"Поднять"} до${NB}${pc(pct)}`;
+  const next=!N?null:N.kind==="calm"?{dir:"",pct:null,title:"Без перемен",text:N.text}:{dir:N.kind==="down"?"dn":"up",pct:N.pct,main:true,title:verb(N.kind==="down"?"dn":"up",N.pct),text:`${cap1(N.when)}${N.range?`, если BTC останется ${N.range}`:N.loose?"":", если цена и данные не изменятся"}.`};
+  const first=of(st[0]),dir=next?.dir||null,other=dir?of(st.find(x=>x.dir!==dir)):first;
+  return{next:next??(first?{...first,title:verb(first.dir,first.pct)}:null),other:next?other:of(st.find(x=>x.dir!==st[0]?.dir))};
+}
+export function heroFacts(S,now){
+  const W=waysOf(S,now),O=outlookOf(S),R=O?.risk,mv=movesOf(S),m=k=>mv.find(x=>x.label===k),day=m("за сутки"),mon=m("за месяц"),out=[];
+  if(W.next)out.push({label:nextOf(S,now)?"Что дальше":"Что изменит долю",title:W.next.title,text:W.next.text});
+  if(W.other)out.push({label:W.other.dir==="dn"?"Что снизит долю":"Что поднимет долю",title:`До${NB}${pc(W.other.pct)}${W.other.more?" или ниже":""}`,text:W.other.text});
+  if(fin(S.price))out.push({label:"Цена BTC",title:usd(S.price),text:cap1([mon?`${spc(mon.pct)} за месяц`:"",day?`${spc(day.pct,1)} за сутки`:""].filter(Boolean).join(", "))});
+  if(R)out.push({label:"Риск при вашей доле",title:`±${num(R.month)}${NB}% лимита в месяц`,text:R.deep?`${spc(R.deep.pct)}, если BTC упадёт до ${kusd(R.deep.usd)}`:""});
+  return out;
+}
+
 // ПРОГНОЗ. Границы и вероятности посчитал сборщик; «что бывало» — неизменяемая справка. На решение не влияет.
 const OUT_WHY={no_options:"нет цен опционов Deribit",options_stale:"цены опционов Deribit старше трёх часов",no_price:"нет цены BTC",no_expiry:"нет подходящего срока опционов",failed:"расчёт не выполнен"};
 export function outlookOf(S){
