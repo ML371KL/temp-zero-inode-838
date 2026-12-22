@@ -2,7 +2,7 @@
 // причина смены пола. Чистые функции; проводку в снимке проверяет collector-e2e-test. Подключается из unit-test.mjs.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { OUTLOOK_V1, EVENTS_V1, aboveAt, advanceTrail, buildImpliedV1, buildOutlookV1, buildRiskV1, calendarGapsV1, expiryInterest, floorExitProjectionV1, historyStateV1, impliedDistribution, parseOptionName, pickHorizons, roundLevels, roundStep, trailPoint, upcomingEventsV1 } from "./outlook-v1.mjs";
+import { OUTLOOK_V1, EVENTS_V1, aboveAt, advanceTrail, buildImpliedV1, buildOutlookV1, buildRiskV1, calendarGapsV1, expiryInterest, failedOutlookV1, floorExitProjectionV1, historyStateV1, impliedDistribution, parseOptionName, pickHorizons, roundLevels, roundStep, trailPoint, upcomingEventsV1 } from "./outlook-v1.mjs";
 import { DERIVATIVES_SOURCE, EXTRA_OI_VENUES, OI_HISTORY_REQUESTS, backfillVenueOiV1, collectorDatasets, collectorSourceStates, markIdleReserveV1, migrationDaysInFlowLegV1, parseExtraVenuesV1, percentileRank, qualityReasonsV1, venuesWithoutBaseV1 } from "./fetch-snapshot.mjs";
 import { optionalFieldProblemsV1 } from "./public-snapshot-contract.mjs";
 import { capitulationFloorStepV3, scoreTrendV3 } from "../docs/policy-v3-candidate.mjs";
@@ -50,7 +50,7 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
 {
   eq(roundLevels(44900).map(l => [l.usd, l.side]), [[60000, "above"], [55000, "above"], [50000, "above"], [40000, "below"], [35000, "below"], [30000, "below"]]);
   eq(roundLevels(47700).filter(l => l.side === "above").map(l => l.usd), [65000, 60000, 55000], "уровень ближе 5 % к цене не берётся");
-  eq([roundStep(3000), roundStep(20000), roundStep(44900), roundStep(130000), roundStep(400000)], [250, 2500, 5000, 10000, 25000]);
+  eq([roundStep(3000), roundStep(20000), roundStep(44900), roundStep(80000), roundStep(400000)], [250, 2500, 5000, 10000, 25000]);
   eq([roundLevels(null), roundLevels(0)], [[], []]);
   const e = (days, name = String(days)) => ({ expiry: name, days });
   eq(pickHorizons([e(10), e(20), e(38), e(66), e(94), e(180)]).map(x => [x.key, x.row.days]), [["near", 38], ["far", 94]]);
@@ -91,6 +91,17 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
   eq([empty({ implied: null }), empty({ implied: { at: "2026-12-22T08:14:00Z", expiries: [] } }), empty({ implied: { at: new Date(NOW - 3 * HOUR - 1).toISOString(), expiries } }), empty({ price: null }), empty({ implied: { at: "2026-12-22T08:14:00Z", expiries: [{ ...expiries[0], days: 5 }] } })],
     [["no_options", 0, null, 1], ["no_options", 0, null, 1], ["options_stale", 0, null, 1], ["no_price", 0, null, 1], ["no_expiry", 0, null, 2]]);
   eq(buildOutlookV1({ ...base, implied: { at: new Date(NOW - 3 * HOUR).toISOString(), expiries } }).reason, null, "ровно три часа — ещё прогноз");
+  // Размер: след на пределе (неделя, пять экспираций) помещается в потолок поля при любой цене.
+  for (const forward of [17000, 29000, 44900, 74000, 76000, 119000, 240000, 600000]) {
+    const step = roundStep(forward), from = Math.floor(forward * .45 / step) * step, five = [20, 38, 66, 94, 120].map(d => ({ expiry: new Date(NOW + d * DAY).toISOString().slice(0, 10), days: d, oi_btc: 81980, iv_pct: 61.9, forward, median: forward, range68: [forward * .7, forward * 1.3].map(Math.round), range90: [forward * .5, forward * 1.6].map(Math.round), from, step, above: Array.from({ length: Math.ceil(forward * 1.3 / step) + 2 }, (_, i) => Math.max(0, 999 - i * 7)) }));
+    let tr = [], big = null;
+    for (let h = 9 * 24; h >= 0; h--) { big = buildOutlookV1({ implied: { at: new Date(NOW - h * HOUR).toISOString(), expiries: five }, price: forward, targetPct: 40, trend, previousTrail: tr, now: NOW - h * HOUR }); tr = big.trail; }
+    eq(optionalFieldProblemsV1("outlook", big), [], `след при цене ${forward}`);
+    ok(big.horizons[0].levels.every(l => l.day === 0 && l.week === 0), `изменение за сутки и неделю посчитано на всех уровнях при цене ${forward}`);
+  }
+  // Расчёт отказал: пустой блок с причиной; негодный след не переносится и публикацию не остановит.
+  const problems = x => optionalFieldProblemsV1("outlook", x), failed = failedOutlookV1(kept, NOW, problems), fat = [{ t: new Date(NOW - HOUR).toISOString(), e: { x: Array.from({ length: 9000 }, () => 1) } }];
+  eq([failed.reason, failed.trail.length, problems(failed), failedOutlookV1(fat, NOW, problems).trail, failedOutlookV1("мусор", NOW, problems).trail], ["failed", 1, [], [], []]);
   // Риск: 40 % лимита при IV 62 % — ±7 % в месяц; 35 тыс. $ — −9 %.
   eq([o.risk.target_pct, o.risk.month_move_pct, o.risk.losses.map(l => [l.low68_pct, l.low90_pct])], [40, 7.2, [[-7.6, -13.5], [-11.9, -20.6]]]);
   eq(buildRiskV1({ targetPct: 40, price: 44900, horizons: [{ expiry: "x", iv_pct: 62, range68: [35000, 1], range90: [30000, 1] }] }).losses[0].low68_pct, -8.8);

@@ -186,6 +186,10 @@ try{
       assert.deepEqual([optionalSnapshotProblemsV1(got.pub),got.pub.diagnostics,got.verify.status],[[],[],0],got.verify.text);
     }
     assert.ok(old.pub.outlook.risk===null&&old.pub.outlook.horizons.length===0);
+    // Испорченный след раздул блок сверх бюджета: прогноз пуст и назван в диагностике, снимок проходит проверку, цель та же.
+    const spoiled=real();spoiled.outlook.trail=[{t:new Date(Date.now()-H).toISOString(),e:{x:Array.from({length:9000},()=>1)}}];
+    const sick=offlineTick(spoiled);
+    assert.deepEqual([sick.pub.outlook.reason,sick.pub.outlook.trail,sick.pub.diagnostics.map(x=>x.scope),sick.verify.status,sick.pub.decision.target_pct],["failed",[],["outlook"],0,base.pub.decision.target_pct],sick.verify.text);
     // Пол капитуляции стоит: риск — на цели с полом (40 %), а не на ступени режима (5 %), и назван срок снятия пола.
     const capped=real(),v3=capped.monitoring.variants_state.v3;Object.assign(v3,{s:"defensive",c:"defensive",p:null,n:0,tg:40,cf:1,cx:0,ov:["capitulation_floor"],d:Math.floor(Date.now()/DAY)});
     const held=offlineTick(capped).pub;

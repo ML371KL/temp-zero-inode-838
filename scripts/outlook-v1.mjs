@@ -22,7 +22,8 @@ export const OUTLOOK_V1=Object.freeze({
   max_age_hours:3,
   levels_each_side:3,level_min_distance:0.05,
   // След для «за сутки» и «за неделю»: точка раз в 6 часов за полтора суток, дальше — одна в сутки.
-  trail:Object.freeze({step_hours:6,dense_hours:36,keep_days:8.5,day_hours:[18,30],week_hours:[156,180]}),
+  // В след идут уровни от 0,6 до 1,5 форварда: за неделю цена дальше не уходит, а каждая точка — байты снимка.
+  trail:Object.freeze({low:0.6,high:1.5,step_hours:6,dense_hours:36,keep_days:8.5,day_hours:[18,30],week_hours:[156,180]}),
 });
 const MONTHS={JAN:0,FEB:1,MAR:2,APR:3,MAY:4,JUN:5,JUL:6,AUG:7,SEP:8,OCT:9,NOV:10,DEC:11};
 // Имя «BTC-26MAR27-82000-C». Экспирация Deribit — 08:00 UTC.
@@ -33,7 +34,7 @@ export function parseOptionName(name){
 // Функция нормального распределения (Абрамовиц — Стеган 26.2.17, ошибка до 7,5e-8).
 const cdf=x=>{const t=1/(1+.2316419*Math.abs(x)),d=.3989422804*Math.exp(-x*x/2),p=d*t*(.319381530+t*(-.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));return x>0?1-p:p;};
 // Шаг «круглых» уровней — около десятой доли цены.
-export const roundStep=price=>price<4_000?250:price<9_000?500:price<18_000?1_000:price<30_000?2_500:price<120_000?5_000:price<250_000?10_000:25_000;
+export const roundStep=price=>price<4_000?250:price<9_000?500:price<18_000?1_000:price<30_000?2_500:price<75_000?5_000:price<250_000?10_000:25_000;
 
 // Распределение для одной экспирации. rows — [{strike,type,iv,forward,oi}]. null — улыбки не хватает.
 export function impliedDistribution(rows,{expiry,now}){
@@ -108,7 +109,7 @@ export function roundLevels(price){
 const trailRow=v=>Array.isArray(v)&&v.length>4&&v.every(fin)?{from:v[0],step:v[1],above:v.slice(2)}:null;
 export function advanceTrail(trail,expiries,now){
   const T=OUTLOOK_V1.trail,rows=(Array.isArray(trail)?trail:[]).filter(p=>isObject(p)&&isObject(p.e)&&fin(Date.parse(p.t))&&Date.parse(p.t)<=now&&now-Date.parse(p.t)<=T.keep_days*DAY).sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));
-  const newest=last(rows),e=Object.fromEntries((expiries||[]).map(x=>[x.expiry,[x.from,x.step,...x.above]]));
+  const newest=last(rows),e=Object.fromEntries((expiries||[]).map(x=>{const rows=x.above.map((p,i)=>[x.from+i*x.step,p]).filter(([k])=>!fin(x.forward)||(k>=x.forward*T.low&&k<=x.forward*T.high));return rows.length>2?[x.expiry,[rows[0][0],x.step,...rows.map(r=>r[1])]]:null;}).filter(Boolean));
   // Запас в 5 минут: такт сборщика не попадает в шаг ровно.
   if(Object.keys(e).length&&(!newest||now-Date.parse(newest.t)>=T.step_hours*HOUR-5*6e4))rows.push({t:new Date(now).toISOString(),e});
   const kept=[],days=new Set();
@@ -140,6 +141,12 @@ export function buildOutlookV1({implied=null,price=null,targetPct=null,trend=nul
     risk:buildRiskV1({targetPct,price,horizons}),
     trail:advanceTrail(previousTrail,usable,now)};
 }
+// Расчёт не состоялся: блок пуст, след переносится, если сам годен.
+export const failedOutlookV1=(previousTrail,now,problems=()=>[])=>{
+  const empty=trail=>({at:new Date(now).toISOString(),observed_at:null,price:null,reason:"failed",horizons:[],history_state:null,price_to_200w:null,risk:null,trail});
+  let kept=null;try{kept=empty(advanceTrail(previousTrail,[],now));}catch{}
+  return kept&&!problems(kept).length?kept:empty([]);
+};
 // Состояние тренда для справки «что бывало»: по закрытию дня и трём средним — как считает его движок.
 export function historyStateV1(trend){
   if(!isObject(trend)||![trend.close,trend.ma_200d,trend.ma_20w].every(fin))return null;

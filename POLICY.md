@@ -72,7 +72,9 @@ them. The suite contract hash and the locked model sections are unchanged.
 - **Numbers** (fix 06:00 UTC, real publication delays, 10 bp per full turnover; % a year / Sharpe / drawdown):
   since 2018-06 36.0 / 1.23 / −34 against 35.1 / 1.20 / −35; ETF era since 2024-03 15.6 / 0.72 against
   15.0 / 0.68; target changes a year 26 against 33. By year: 2018 +5.4 against +6.7 %, 2022 +0.9 against −6.0 %,
-  2025 +5.1 against +8.2 %. The difference is within noise. The argument is fewer target changes from an input
+  2025 +5.1 against +8.2 %. The archive's daily grid, which ends in July 2026, agrees (`scripts/variants-history.mjs`,
+  section 3б): since 2018-06 36.0 / 1.23 / −36.0 against 35.7 / 1.22 / −38.6, target changes 29 a year against
+  37. The difference is within noise. The argument is fewer target changes from an input
   that keeps breaking, not return.
 - **Unchanged.** The locked sections of model v1 and the v1 suite hash, the ladder, bands, gates, both floors,
   the emergency rule, execution. `policy_v1_frozen` and the attribution lines keep the v1 rule, exchanges and −2

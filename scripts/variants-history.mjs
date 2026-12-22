@@ -26,6 +26,11 @@ function tails(series, keep) { let end = 0; return t => { while (end < series.le
 const cut = { hash: tails(hash, 220), difficulty: tails(difficulty, 220), reserveShort: tails(reserveShort, 1700), reserveDeep: tails(reserveDeep, 1700), mvrvDeep: tails(mvrvDeep, Infinity), price: tails(price, 1500) };
 const leg = v => (!finite(v) ? null : v > -5 ? 0 : v > -15 ? -1 : -2), cappedLowGood = (rank, value) => (finite(rank) ? (finite(value) && value > 0 ? Math.min(lowGoodV1Port(rank), 0) : lowGoodV1Port(rank)) : null);
 
+// Балл тренда: как в движке сейчас (trend) и как до ревизии 4 (trendR3: ниже 200-недельной средней — −2).
+function trendScores(priceDaily, now) {
+  const x = scoreTrendV3({ priceDaily, now });
+  return { trend: x.score, trendR3: x.score === POLICY_V3_CANDIDATE.scoring.trend.below_200w_score && finite(x.ma_200w) && !(x.close > x.ma_200w) ? -2 : x.score };
+}
 // Предвычисления на каждую дату: фикс наутро после закрытия дня (06:00 UTC следующих суток).
 const X = rows.map(r => {
   const now = r.t + DAY + 6 * HOUR, series = { hashrate: cut.hash(r.t), difficulty: cut.difficulty(r.t), exchange_supply: cut.reserveDeep(r.t), mvrv_deep: cut.mvrvDeep(r.t), price_daily: cut.price(r.t) }, short = cut.reserveShort(r.t);
@@ -34,7 +39,7 @@ const X = rows.map(r => {
   return {
     now, series,
     deep: mvrvDeepPercentileV3({ mvrvDeep: series.mvrv_deep, now }).percentile,
-    trend: scoreTrendV3({ priceDaily: series.price_daily, now }).score,
+    ...trendScores(series.price_daily, now),
     network, exchange,
     // Как у аудита: нога хешрейта — модулем, сложность и нога остатка за 90 дней — из реконструкции,
     // нога потоков — по ряду с 2015 года; пока своего счёта нет, голосует балл v1.
@@ -69,13 +74,15 @@ function familiesV1(r) {
 }
 // Вариант правила. mode: "audit" — подстановки как в расчёте аудита; "engine" — счёт модуля без подстановок.
 function build(o, mode = "audit") {
-  const exclude = o.noCftc ? POLICY_V3_CANDIDATE.lines.v1_no_cftc.excluded_families : POLICY_V3_CANDIDATE.scoring.non_voting_families, out = { target: [], state: [], candidate: [], detectors: [] };
+  // До ревизии 4 голосовали все семьи: строки контракта и ревизии 2–3 считаются по их составу.
+  const exclude = o.noCftc ? POLICY_V3_CANDIDATE.lines.v1_no_cftc.excluded_families : o.rev4 ? POLICY_V3_CANDIDATE.scoring.non_voting_families : [], out = { target: [], state: [], candidate: [], detectors: [] };
   let st = null, closes = 0, cap = { cf: 0, cx: 0 };
   rows.forEach((r, i) => {
     const families = familiesV1(r), x = X[i];
     if (o.network) families.cycle.network = mode === "engine" ? x.network.score : x.auditNetwork ?? families.cycle.network;
     if (o.exchange) families.demand.exchange_supply = mode === "engine" ? x.exchange.score : x.auditExchange ?? families.demand.exchange_supply;
-    if (o.trend && mode === "engine") families.cycle.trend = x.trend;
+    if (o.trend && mode === "engine") families.cycle.trend = o.rev4 ? x.trend : x.trendR3;
+    else if (o.rev4 && families.cycle.trend === -2) families.cycle.trend = POLICY_V3_CANDIDATE.scoring.trend.below_200w_score;
     const valuation = scoreValuationV3({ percentile: r.families.mvrvPct, percentileDeep: o.twoWindows ? x.deep : null });
     families.cycle.valuation = valuation.score;
     const shock = macroShockStateV1Port(families.macro), recovery = recoveryStateV1Port({ anchor: valuation.anchor, trend: families.cycle.trend, etf: families.demand.etf, exchangeSupply: families.demand.exchange_supply });
@@ -95,7 +102,7 @@ function build(o, mode = "audit") {
 }
 
 const WINDOWS = ["2013-01-01", "2018-06-01", "2024-03-01"], FULL = { network: true, exchange: true, twoWindows: true, noDead: true, trend: true, floor: "graduated", capExit: true };
-// Ревизия 3 движка (05.12.2026): FULL — кандидат как исполняет движок сейчас, с выходом пола капитуляции по
+// Ревизия 3 движка (05.12.2026): FULL — кандидат ревизии 3, с выходом пола капитуляции по
 // трём фиксам. Строки контракта (evidence.rows) объявлены до ревизии 3 — их сверяет FULL_R2.
 const FULL_R2 = { ...FULL, capExit: false };
 const VARIANTS = [
@@ -168,6 +175,17 @@ for (const [name, b] of [["кандидат v3, схема аудита", auditF
     console.log(`   ${"".padEnd(14)} дней пола (с 2013): ${stats.r2.days} → ${stats.r3.days}, включений ${stats.r2.entries} → ${stats.r3.entries}; дней с другой целью ${differ}`);
   }
 }
+// ---------- 3б. Ревизия 4: биржи не голосуют в «Спросе», ниже 200-недельной средней — балл −1 ----------
+const engineR4 = build({ ...FULL, rev4: true }, "engine");
+{
+  const r3 = build(FULL, "engine"), changes = b => b.target.filter((v, i) => i && rows[i].date >= "2018-06-01" && v !== b.target[i - 1]).length / (rows.filter(r => r.date >= "2018-06-01").length / 365);
+  const cells = b => WINDOWS.map(from => sim(b.target, from));
+  result.revision_4 = { revision_3: cells(r3), revision_4: cells(engineR4), target_changes_per_year: { r3: Math.round(changes(r3)), r4: Math.round(changes(engineR4)) } };
+  console.log("\n3б. Ревизия 4: биржи не голосуют в «Спросе», ниже 200-недельной средней — балл −1 (как в движке)");
+  console.log(`                  ревизия 3:  ${result.revision_4.revision_3.map(cell).join("  ·  ")}`);
+  console.log(`                  ревизия 4:  ${result.revision_4.revision_4.map(cell).join("  ·  ")}`);
+  console.log(`                  смен цели в год с 06.2018: ${result.revision_4.target_changes_per_year.r3} → ${result.revision_4.target_changes_per_year.r4}`);
+}
 const differDays = from => rows.map((r, i) => (r.date >= from && engineScheme.target[i] !== auditFull.target[i] ? 1 : 0)).reduce((a, b) => a + b, 0);
 result.engine_vs_audit_target_days = Object.fromEntries(WINDOWS.map(from => [from, differDays(from)]));
 console.log(`   дней, где цель «как в движке» отличается от схемы аудита: ${WINDOWS.map(from => `${differDays(from)} (с ${from})`).join(", ")}`);
@@ -210,7 +228,7 @@ function stepwise(flags, fromIndex) {
     state = out.state;
     for (const key of Object.keys(engine)) { const t = out.variants[key].target_pct; if (t === null) nulls[key]++; engine[key].push(t); }
   }
-  const expected = { policy_v3_shadow: stepwise(FULL, start), v1_daily_close: stepwise({}, start) };
+  const expected = { policy_v3_shadow: stepwise({ ...FULL, rev4: true }, start), v1_daily_close: stepwise({}, start) };
   console.log(`\n4. Движок evaluateShadowVariantsV1 в эру ETF (${rows[start].date} … ${rows.at(-1).date}, ${rows.length - start} фиксов) против пошагового расчёта`);
   for (const key of Object.keys(engine)) {
     const differ = engine[key].filter((t, k) => t !== expected[key][k]).length, padded = Array(start).fill(null).concat(engine[key]);
