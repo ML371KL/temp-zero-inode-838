@@ -31,8 +31,10 @@ function hover(fig,chart){
     for(const[,l,v]of b.rows){const d=document.createElement("div"),s=document.createElement("span"),i=document.createElement("i");s.textContent=l;i.textContent=v;d.append(s,i);tip.append(d)}
     tip.hidden=false;const w=tip.offsetWidth;tip.style.left=Math.max(4,Math.min(box.width-w-4,b.x+14+w>box.width?b.x-w-14:b.x+14))+"px"};
   const hide=()=>{tip.hidden=true;hair.setAttribute("visibility","hidden")};
-  fig.onpointermove=show;fig.onpointerdown=show;fig.onpointerleave=hide;fig.onpointercancel=hide;
+  // Пальцем подсказка остаётся после касания, чтобы её успели прочесть; гасит её касание мимо графика.
+  fig.onpointermove=show;fig.onpointerdown=show;fig.onpointerleave=e=>{if(e.pointerType!=="touch")hide()};fig.hideTip=hide;
 }
+addEventListener("pointerdown",e=>{for(const f of document.querySelectorAll(".fig"))if(f.hideTip&&!f.contains(e.target))f.hideTip()});
 const draw=(fig,build)=>{const c=safe(build);if(!c){fig.hidden=true;return}fig.hidden=false;fig.innerHTML=c.svg;hover(fig,c)};
 
 /* СНИМОК перечитывается по таймеру и при возврате на вкладку. */
@@ -146,7 +148,7 @@ function renderBlocks(){
 function fillRow(d){
   const m=CARDS.get(d.dataset.id),box=d.querySelector(".dt");if(!m||box.childElementCount)return;
   const say=[m.strategic===null?null:`${sgn(m.strategic)} п. к${NB}режиму`,m.tactical===null?null:`${sgn(m.tactical)} п. к${NB}ближайшим дням`].filter(Boolean);
-  box.innerHTML=`<div>${m.series.length?`<div class="cap2">${esc(up1(m.unit||m.name))}</div><figure class="fig"></figure>`:'<p class="q">Истории у этого показателя нет: он живёт минутами.</p>'}</div><div><p>${esc(up1(m.what))}.</p>${m.vote?`<p>Балл ${sc(m.score)}: ${esc(V.scoreWord(m.score))}.${say.length?` Вклад: ${say.join(", ")}.`:""}${m.rule?` ${m.strategic===null?up1(m.rule.why):`Для режима правило берёт ${sc(m.rule.score)}: ${esc(m.rule.why)}`}.`:""}</p>`:'<p>Справочный: в расчёт доли не входит.</p>'}${m.warn.map(x=>`<p>${esc(x)}</p>`).join("")}<p class="q">${esc(m.note)}</p><p class="q">Наблюдение ${esc(ago(m.at,clock()))}. ${links(m.url)}</p></div>`;
+  box.innerHTML=`<div>${m.series.length?`<div class="cap2">${esc(up1(m.unit||m.name))}</div><figure class="fig"></figure>`:'<p class="q">Истории у этого показателя нет: он живёт минутами.</p>'}</div><div><p>${esc(up1(m.what))}.</p>${m.vote?`<p>Балл ${sc(m.score)}: ${esc(V.scoreWord(m.score))}.${say.length?` Вклад: ${say.join(", ")}.`:""}${m.rule?` ${m.strategic===null?up1(m.rule.why):`Для режима правило берёт ${sc(m.rule.score)}: ${esc(m.rule.why)}`}.`:""}</p>`:'<p>Справочный: в расчёт доли не входит.</p>'}${m.warn.map(x=>`<p>${esc(x)}</p>`).join("")}${m.note?`<p class="q">Как считается. ${esc(m.note)}</p>`:""}<p class="q">Наблюдение ${esc(ago(m.at,clock()))}. ${links(m.url)}</p></div>`;
   const f=box.querySelector(".fig");if(f)draw(f,()=>detail(m,{w:f.clientWidth,phone:PHONE()}));
 }
 /* РЕЗУЛЬТАТ */

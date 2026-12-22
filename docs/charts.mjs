@@ -108,8 +108,8 @@ export function spark(series,{w=150,h=34}={}){
 // Тот же ряд крупно — в раскрытой строке: шкала, даты, подсказка.
 export function detail(m,{w,phone=false}={}){
   const H=phone?170:190,gut=6,b=H-24,R=w-gut,s=m.series,v=s.map(p=>p.v),lo=Math.min(...v),hi=Math.max(...v),p=(hi-lo)*.08||Math.abs(hi)*.02||1,t0=s[0].t,t1=s.at(-1).t,x=t=>(t-t0)/(t1-t0||1)*R,y=a=>10+(hi+p-a)/(hi-lo+2*p)*(b-14),long=t1-t0>500*DAY;
-  let g="";const zero=lo<0&&hi>0,ticks=zero?[lo,0,hi]:[lo,(lo+hi)/2,hi];for(const a of ticks)g+=`<line class="grid${a===0?" zero":""}" x1="0" x2="${f1(R)}" y1="${f1(y(a))}" y2="${f1(y(a))}"/>`+text(0,y(a)-5,m.fmt(a),"tick");
+  let g="";const zero=lo<0&&hi>0,ticks=zero?[lo,0,hi]:[lo,(lo+hi)/2,hi];let marks="";for(const a of ticks){g+=`<line class="grid${a===0?" zero":""}" x1="0" x2="${f1(R)}" y1="${f1(y(a))}" y2="${f1(y(a))}"/>`;marks+=text(0,y(a)-5,a===0?"0":m.fmt(a),"tick")}
   const label=t=>long?`${MON[new Date(t).getMonth()]} ${new Date(t).getFullYear()}`:dayMon(t);
-  g+=text(0,H-6,label(t0),"tick")+text(R,H-6,label(t1),"tick","end")+`<path class="price" d="${line(s.map(q=>[x(q.t),y(q.v)]))}"/><circle class="nowdot" cx="${f1(R)}" cy="${f1(y(v.at(-1)))}" r="4.5"/><g class="hair" visibility="hidden"><line class="cross" y1="0" y2="${f1(b)}"/></g>`;
+  g+=text(0,H-6,label(t0),"tick")+text(R,H-6,label(t1),"tick","end")+`<path class="price" d="${line(s.map(q=>[x(q.t),y(q.v)]))}"/>${marks}<circle class="nowdot" cx="${f1(R)}" cy="${f1(y(v.at(-1)))}" r="4.5"/><g class="hair" visibility="hidden"><line class="cross" y1="0" y2="${f1(b)}"/></g>`;
   return{svg:svg(w,H,g,`${m.name}: ${m.unit}`),rows:s.map(q=>({t:q.t,x:x(q.t),head:long||t1-t0<5*DAY?`${dayWord(q.t)}${long?" "+new Date(q.t).getFullYear():""}`:dayWord(q.t),rows:[["price",m.unit||m.name,m.fmt(q.v)]]})),h:H};
 }

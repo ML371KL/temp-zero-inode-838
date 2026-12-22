@@ -59,7 +59,7 @@ body.paused .timeline,body.aged .brief,body.aged #price-sec,body.aged #market-se
 
 /* ПОЛОСА РАЗДЕЛОВ */
 .bar{position:sticky;top:0;z-index:30;background:var(--surface);border-bottom:1px solid var(--line)}.bar .wrap{display:flex;align-items:center;gap:24px;height:50px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}.bar .wrap::-webkit-scrollbar{display:none}
-.bar a{text-decoration:none;color:var(--soft)}.bar a:hover{color:var(--ink)}.mini{font-weight:600;margin-right:4px;display:none}.mini i{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--share);margin-right:8px}.bar.stuck .mini{display:block}
+.bar a{text-decoration:none;color:var(--soft)}.bar a:hover,.bar a.mini{color:var(--ink)}.mini{font-weight:600;margin-right:4px;display:none}.mini i{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--share);margin-right:8px}.bar.stuck .mini{display:block}
 
 /* ТРИ ОТВЕТА */
 .brief{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr) minmax(0,1fr);gap:40px 48px;padding-top:34px;padding-bottom:46px}.brief h2{font-size:21px;margin-bottom:12px}
@@ -97,6 +97,7 @@ table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:ta
 .src{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:0 30px;font-size:14px}.src div{padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.src b{font-weight:500}.src p{color:var(--soft);font-size:14px}
 footer{padding-top:22px;padding-bottom:44px;color:var(--soft);font-size:14px;display:flex;flex-wrap:wrap;gap:6px 22px}
 .banner{background:var(--con);color:var(--on-dark);font-weight:600;padding:9px 0}.banner.demo{background:var(--quiet);color:var(--ink);font-weight:400;font-size:14px}
+body.loading main,body.loading .bar{display:none}body.loading .hero{min-height:100vh}
 .skel .num,.skel h1,.skel .next b{color:transparent;background:var(--quiet);border-radius:10px}
 
 @media(max-width:1080px){.verdict{grid-template-columns:auto minmax(0,1fr)}.next{grid-column:1/-1}.brief{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.brief>:last-child{grid-column:1/-1}.two,.short{grid-template-columns:minmax(0,1fr)}.row summary,.rh{grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) 110px 100px 14px;gap:16px}.row .sp svg{width:110px}}

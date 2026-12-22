@@ -269,7 +269,7 @@ function capExit(S,F,now){
   const text=`${need>1?`${cap1({2:"два",3:"три",4:"четыре"}[need]||String(need))} дня подряд ${bar}`:cap1(bar)}.${c?.clear_fixes?` Уже ${c.clear_fixes} из${NB}${need}.`:""}`;
   // Срок — тот же диапазон, что в «Дальше»: дата сильно зависит от цены. Без пути доли — срок при нынешней цене.
   const N=nextOf(S,now),same=N?.when&&pathOf(S)?.moves[0]&&!pathOf(S).moves[0].overlays.includes("capitulation_floor");
-  const when=same?`${N.when}${N.range?`, если цена останется ${N.range}`:", если цена и данные не изменятся"}`:X&&fin(X.price_usd)?(fin(Date.parse(X.exit_fix))?`${dayName(X.exit_fix,now)}, если цена останется ${kusd(X.price_usd,1)}`:"не раньше чем через два месяца при нынешней цене"):need>1?null:whenFix(fixOf(S).at,now);
+  const when=same?`${N.when}${N.range?`, если цена останется ${N.range}`:N.loose?"":", если цена и данные не изменятся"}`:X&&fin(X.price_usd)?(fin(Date.parse(X.exit_fix))?`${dayName(X.exit_fix,now)}, если цена останется ${kusd(X.price_usd,1)}`:"не раньше чем через два месяца при нынешней цене"):need>1?null:whenFix(fixOf(S).at,now);
   return{title:"BTC перестанет быть исторически дешёвым",text,when};
 }
 export function stepsOf(S,now,w=whyOf(S)){
@@ -323,11 +323,12 @@ export function nextOf(S,now){
   if(!p)return null;
   const m=p.moves[0],b=arr(S.decision?.binding_overlays);
   if(!m){const early=p.near.filter(x=>x.at!==null).sort((a,b)=>a.at-b.at)[0];return{kind:"calm",title:"Смены не видно",text:early?`При нынешней цене доля не изменится ещё два месяца. При ${kusd(early.price)} станет ${pc(early.pct)}.`:"Если цена и данные не изменятся, доля останется прежней ещё два месяца."}}
-  const same=p.near.length===2&&p.near.every(x=>x.pct===m.pct&&x.at!==null),dates=[m.at,...(same?p.near.map(x=>x.at):[])].sort((a,b)=>a-b),from=dates[0],to=dates.at(-1),wide=same&&to-from>=DAY;
+  // same — при обеих ценах доля станет той же: срок — диапазон. Иначе известен только самый ранний.
+  const hit=p.near.filter(x=>x.at!==null&&x.pct===m.pct),same=p.near.length===2&&hit.length===2,dates=[m.at,...hit.map(x=>x.at)].sort((a,b)=>a-b),from=dates[0],to=dates.at(-1),wide=same&&to-from>=DAY,loose=p.near.length===2&&!same;
   const why=b.includes("capitulation_floor")&&!m.overlays.includes("capitulation_floor")?"BTC перестанет быть исторически дешёвым":b.includes("recovery_floor")&&!m.overlays.includes("recovery_floor")?"признаков разворота станет меньше двух":m.overlays.includes("recovery_floor")?"признаки разворота держатся":known(m.strategic)&&m.strategic!==S.regime?.strategic?`режим станет ${reg(m.strategic)}`:null;
   const lo=Math.min(...p.near.map(x=>x.price)),hi=Math.max(...p.near.map(x=>x.price));
-  return{kind:m.pct<t?"down":"up",pct:m.pct,from,to:wide?to:from,why,title:`Дальше — ${pc(m.pct)}`,when:wide?`между ${dayWord(from)} и${NB}${dayWord(to)}`:dayName(from,now),range:wide?`${num(lo/1e3)}${TO}${kusd(hi)}`:null,
-    text:`${why?cap1(why)+". ":""}${wide?`Если цена останется ${num(lo/1e3)}${TO}${kusd(hi)}.`:"Если цена и данные не изменятся."}`};
+  return{kind:m.pct<t?"down":"up",loose,pct:m.pct,from,to:wide||loose?to:from,why,title:`Дальше — доля ${pc(m.pct)}`,when:wide?`между ${dayWord(from)} и${NB}${dayWord(to)}`:loose?`не раньше ${dayWord(from)}`:dayName(from,now),range:wide?`${num(lo/1e3)}${TO}${kusd(hi)}`:null,
+    text:`${why?cap1(why)+". ":""}${wide?`Если цена останется ${num(lo/1e3)}${TO}${kusd(hi)}.`:loose?`При нынешней цене — ${dayName(m.at,now)}.`:"Если цена и данные не изменятся."}`};
 }
 
 // ПРОГНОЗ. Границы и вероятности посчитал сборщик; «что бывало» — неизменяемая справка. На решение не влияет.
@@ -335,7 +336,7 @@ const OUT_WHY={no_options:"нет цен опционов Deribit",options_stale
 export function outlookOf(S){
   const o=isObj(S?.outlook)?S.outlook:null;if(!o)return null;
   const pair=r=>Array.isArray(r)&&r.length===2&&r.every(x=>fin(x)&&x>0)&&r[0]<r[1],hz=objs(o.horizons).filter(h=>pair(h.range68)&&pair(h.range90)&&typeof h.expiry==="string"&&fin(Date.parse(h.expiry+"T08:00:00Z")));
-  const ranges=hz.map(h=>({at:Date.parse(h.expiry+"T08:00:00Z"),title:`до ${dateWord(h.expiry)}`,short:dayMonU(h.expiry+"T08:00:00Z"),days:h.days,in:h.range68,out:h.range90})),R=isObj(o.risk)&&o.risk.target_pct===S.decision?.target_pct?o.risk:null,at=new Map(objs(R?.levels).filter(x=>fin(x.usd)&&fin(x.pct)).map(x=>[x.usd,x.pct]));
+  const ranges=hz.map(h=>({at:Date.parse(h.expiry+"T08:00:00Z"),title:`к${NB}${dateWord(h.expiry)}`,short:dayMonU(h.expiry+"T08:00:00Z"),days:h.days,in:h.range68,out:h.range90})),R=isObj(o.risk)&&o.risk.target_pct===S.decision?.target_pct?o.risk:null,at=new Map(objs(R?.levels).filter(x=>fin(x.usd)&&fin(x.pct)).map(x=>[x.usd,x.pct]));
   const keys=[...new Set(hz.flatMap(h=>objs(h.levels).map(l=>`${l.side}|${l.usd}`)))].map(k=>{const[side,u]=k.split("|");return{side,usd:Number(u)}}).filter(l=>fin(l.usd)).sort((a,b)=>b.usd-a.usd);
   const levels=keys.map(l=>({...l,result:at.get(l.usd)??null,cells:hz.map(h=>{const c=objs(h.levels).find(y=>y.usd===l.usd&&y.side===l.side);return c&&fin(c.p)?{p:c.p,day:fin(c.day)?c.day:null,week:fin(c.week)?c.week:null}:null})}));
   const loss=objs(R?.losses)[0],risk=R&&fin(R.month_move_pct)&&R.target_pct>0?{month:R.month_move_pct,deep:loss&&fin(loss.low90_usd)&&fin(loss.low90_pct)?{usd:loss.low90_usd,pct:loss.low90_pct}:null}:null;
@@ -396,7 +397,7 @@ export function tactRows(S){
 
 // ПОКАЗАТЕЛИ. t — имя (как у бота), p — что это такое, s — единица ряда карточки, r — слова снимка → слова страницы.
 const pct=x=>{const m=/([+-]?\d+(?:\.\d+)?)\s*%/.exec(x);return m?spc(Number(m[1]),1):null},val=x=>typo(x);
-export const typo=s=>String(s??"").replace(/(^|[\s(·/])[-−](?=\d)/g,"$1−").replace(/(\d)\.(\d)/g,"$1,$2").replace(/(\d)%/g,`$1${NB}%`).replace(/\$\s?([\d,. ]+)(\s?(?:млрд|трлн|млн))?/g,(m,a,b)=>`${a.trim().replace(/,(?=\d{3}\b)/g,NB)}${b?NB+b.trim():""}${NB}$`).replace(/ (б\.п\.|п\.п\.|тыс\.|млн|млрд|трлн|BTC|\$|%)/g,`${NB}$1`);
+export const typo=s=>String(s??"").replace(/(^|[\s(])[-−]0(?=\s|%|$)/g,"$10").replace(/(^|[\s(·/])[-−](?=\d)/g,"$1−").replace(/(\d)\.(\d)/g,"$1,$2").replace(/(\d)%/g,`$1${NB}%`).replace(/\$\s?([\d,. ]+)(\s?(?:млрд|трлн|млн))?/g,(m,a,b)=>`${a.trim().replace(/,(?=\d{3}\b)/g,NB)}${b?NB+b.trim():""}${NB}$`).replace(/ (б\.п\.|п\.п\.|тыс\.|млн|млрд|трлн|BTC|\$|%)/g,`${NB}$1`);
 // Готовый русский текст сборщика: только неразрывные пробелы. Точки в нём — даты.
 const tidy=s=>String(s??"").replace(/ (б\.п\.|п\.п\.|тыс\.|млн|млрд|трлн|BTC|\$|%)/g,`${NB}$1`);
 const two=(re,f)=>d=>{const m=re.exec(d);return m?f(...m.slice(1)):null},P=x=>spc(Number(x),1),N=(x,d)=>num(Number(x),d),S1=(x,d=1)=>sgn(Number(x),d);
@@ -451,13 +452,15 @@ export const shortOf=(id,fallback)=>SHORT[id]||nameOf(id,fallback);
 export const sc=v=>sgn(v,Number.isInteger(v)?0:1);
 // Слово балла: полшага входят в расчёт полным весом, поэтому «слабо», а не «нейтрально».
 export const scoreWord=s=>{if(s==null||!fin(s))return"нет данных";const a=Math.abs(s);return a<.25?"нейтрально":s>0?(a>=1.5?"сильно за":a>=1?"за":"слабо за"):a>=1.5?"сильно против":a>=1?"против":"слабо против"};
+// Средняя доходность после «дёшево» стоит на трёх эпизодах — без этого число выглядит надёжнее, чем есть.
+const NOTE_FIX={mvrv_cycle:t=>t.replace("(реконструкция 2019–2026: +27.7% в среднем за 90д)","(реконструкция 2019–2026: три дна, 129 дней; в среднем +27.7% за 90 дней, рост после 65% дней)")};
 const WORDLIKE=m=>m.vote&&m.value_num===m.score;
 export function indicator(S,m){
   const d=IND[m.id]||{},safe=(f,x)=>{try{return f?f(x,m):null}catch{return null}},weak=WORDLIKE(m)&&Math.abs(m.score)===.5;
   // Слово движка при ±0,5 («нейтрально», «смешанно») спорит с баллом — на его месте числа, а без них — слово балла.
   const told=m.delta?safe(d.r,String(m.delta))??typo(m.delta):"",value=weak?cap1(told||scoreWord(m.score)):cap1(safe(d.v,String(m.value??""))??typo(m.value)),fact=weak?"":told;
   const series=objs(m.series).map(p=>({t:T(p.t),v:p.v})).filter(p=>fin(p.t)&&fin(p.v));
-  return{id:m.id,name:nameOf(m.id,m.name),what:d.p||"",value:value||"—",fact,vote:!!m.vote,score:fin(m.score)?m.score:null,rule:ruleScore(S,m),stale:!!m.stale,at:m.observed_at,note:typo(m.note??""),url:urlsOf(m),source:m.source||"",series:series.length>1?series:[],unit:d.s?.[0]??"",fmt:d.s?.[1]??(v=>num(v,Math.abs(v)<10?2:0)),known:!!IND[m.id]&&(!m.delta||!d.r||safe(d.r,String(m.delta))!=null)};
+  return{id:m.id,name:nameOf(m.id,m.name),what:d.p||"",value:value||"—",fact,vote:!!m.vote,score:fin(m.score)?m.score:null,rule:ruleScore(S,m),stale:!!m.stale,at:m.observed_at,note:typo(NOTE_FIX[m.id]?NOTE_FIX[m.id](String(m.note??"")):m.note??""),url:urlsOf(m),source:m.source||"",series:series.length>1?series:[],unit:d.s?.[0]??"",fmt:d.s?.[1]??(v=>num(v,Math.abs(v)<10?2:0)),known:!!IND[m.id]&&(!m.delta||!d.r||safe(d.r,String(m.delta))!=null)};
 }
 const urlsOf=o=>[...new Set([...arr(o?.source_urls),...arr(o?.urls),o?.source_url,o?.url].filter(u=>typeof u==="string"&&/^https:\/\//.test(u)))];
 export const linksOf=urlsOf;
