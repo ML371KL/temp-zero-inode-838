@@ -149,7 +149,7 @@ for(let weekday=0;weekday<7;weekday++){
   const ruled=upAt(47.5);ruled.monitoring.assumptions={tranched_execution:{tranches:2,per:"utc_day",first_not_before_utc_hour:6}};
   assert.deepEqual([act(ruled,now).text,act(ruled,now).plan.parts.map(p=>p.state)],["Двумя частями, по одной в сутки",["done","now"]],"число частей берётся из соглашения монитора");
   for(const bad of [2.5,0,-1,"3",11,null]){const odd=upAt(47.5);odd.monitoring.assumptions={tranched_execution:{tranches:bad,first_not_before_utc_hour:99}};assert.deepEqual([act(odd,now).plan.n,act(odd,now).plan.left],[3,1],`мусор в соглашении (${bad}) не принимается`)}
-  for(const [x,kind] of [[V.ACT_DOWN_H-1,"cut"],[V.ACT_DOWN_H+1,"hold"]])assert.equal(act(mk({now,strategic:"deteriorating",scores:weakDemand,events:[[400,"transition",45],[x,"deteriorating",20]]}),now).kind,kind,"призыв сократить живёт сутки");
+  assert.equal(V.ACT_DOWN_H,24);for(const [x,kind] of [[23,"cut"],[25,"hold"]])assert.equal(act(mk({now,strategic:"deteriorating",scores:weakDemand,events:[[400,"transition",45],[x,"deteriorating",20]]}),now).kind,kind,"призыв сократить живёт сутки");
   // Журнал главнее decision_events, дополняется сменами до его первой записи и молчит, если не сходится с долей.
   const withLog=mk({now,events:[[900,"deteriorating",20],[17*24,"transition",45]]});withLog.monitoring.target_change_log=[{t:new Date(now-30*HOUR).toISOString(),from_pct:20,to_pct:45,direction:"up",price:86198,strategic_from:"deteriorating",strategic_to:"transition",cause:{text:"блок «Спрос» вышел из неблагоприятной полосы",families:[{id:"etf_regime",name:"x",from:-0.5,to:0}]}}];
   assert.deepEqual([act(withLog,now).title,plain(act(withLog,now).cause),V.changeLog(withLog).at(-1).price,V.changeLog(withLog).at(-1).detail],["Докупать до 45 %","Режим «ухудшается» → «переходный»: Потоки в биткоин-ETF в США −0,5 → 0",86198,"блок «Спрос» вышел из неблагоприятной полосы"],"причина — словами страницы, запись журнала — в раскрытии");
@@ -196,6 +196,8 @@ for(let weekday=0;weekday<7;weekday++){
   const w=V.whyOf(base);assert.deepEqual([w.ok,plain(w.rule)],[true,"Вниз тянет Мировые условия — это режим «переходный»"]);
   const rows=Object.fromEntries(V.blockRows(base).map(r=>[r.key,r]));assert.deepEqual([rows.macro.band,rows.demand.band,rows.cycle.band,rows.macro.near,rows.demand.near],["adverse","neutral","supportive",{to:"neutral",k:3},{to:"adverse",k:2}]);
   for(const r of Object.values(rows))near(r.families.reduce((s,f)=>s+f.contrib,0),r.score,.01,"вклады показателей в сумме дают направление");
+  // Показатель, которого нет, назван: иначе направление выглядит полным.
+  const gone=structuredClone(base);delete gone.live_inputs.families.demand.stablecoins;assert.deepEqual([V.blockRows(gone).find(r=>r.key==="demand").missing,rows.demand.missing],[["Объём стейблкоинов"],[]]);
   const bt=steps(base,now),d=bt.find(x=>x.dir==="dn"),u=bt.find(x=>x.dir==="up");
   assert.deepEqual([d.pct,d.title,d.text,d.when],[5,"Спрос потянет вниз","Спрос: сейчас −8, нужно ниже −20.",onFix],"понижение — в ближайшее решение");
   assert.deepEqual([u.pct,u.title,u.when],[100,"Мировые условия перестанут тянуть вниз, спрос начнёт поддерживать",twice],"повышение — на второй день подряд");assert.equal(u.text,"Мировые условия: сейчас −42, нужно выше −20. Спрос: сейчас −8, нужно выше +20.");
