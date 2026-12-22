@@ -6,6 +6,7 @@
  * Закоммиченный снимок проверяется НЕ фатально: `npm run check` на сервере стоит перед сбором, и отображение не имеет права
  * останавливать конвейер данных из-за формы одного снимка. Функции проверяются на синтетических состояниях.
  */
+import "./isolated-state.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { POLICY_V1, allocationDecisionV1 } from "../docs/policy-v1.mjs";
@@ -19,7 +20,7 @@ import * as G from "../docs/guide.mjs";
 import * as A from "../docs/ai.mjs";
 import * as C from "../docs/charts.mjs";
 
-const HOUR=3600e3,DAY=24*HOUR,NB="\u00a0",plain=s=>String(s).replaceAll(NB," "),snap=JSON.parse(readFileSync(new URL("../docs/snapshot.json",import.meta.url),"utf8")),pageWarnings=[];
+const HOUR=3600e3,DAY=24*HOUR,NB="\u00a0",plain=s=>String(s).replaceAll(NB," ").replaceAll("\u2060",""),snap=JSON.parse(readFileSync(new URL("../docs/snapshot.json",import.meta.url),"utf8")),pageWarnings=[];
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,`${m??""}: ${a} против ${b}`);
 
 // ---------- Фикстуры ----------

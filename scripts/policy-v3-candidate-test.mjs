@@ -2,6 +2,7 @@
 // суточный такт, правила четырёх линий, устойчивость к мусору и мутации ключевых правил.
 // Сети нет, от даты запуска тест не зависит: время приходит в движок параметром now, а обращение
 // модуля к Date.now(), new Date() без аргумента или Math.random() — провал теста.
+import "./isolated-state.mjs";
 import nodeAssert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

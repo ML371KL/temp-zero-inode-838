@@ -15,6 +15,8 @@ import { OUTLOOK_REFERENCE_V1 } from "./outlook-reference-v1.mjs";
 
 export const fin=Number.isFinite,arr=x=>Array.isArray(x)?x:[],objs=x=>arr(x).filter(o=>o&&typeof o==="object"),isObj=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
 export const NB="\u00a0";
+// Соединитель слов: диапазон «44–47» не рвётся на тире.
+export const TO="\u2060–\u2060";
 const DAY=864e5,HOUR=36e5;
 export const V3=POLICY_V3_CANDIDATE,FL=V3.floor_ladder_pct,FIXR=V3.daily_fix,VAL=V3.scoring.valuation,CAP=V3.capitulation_floor_pct,RB=MODEL_POLICY_V1.regime_bands,HY=MODEL_POLICY_V1.hysteresis;
 
@@ -324,8 +326,8 @@ export function nextOf(S,now){
   const same=p.near.length===2&&p.near.every(x=>x.pct===m.pct&&x.at!==null),dates=[m.at,...(same?p.near.map(x=>x.at):[])].sort((a,b)=>a-b),from=dates[0],to=dates.at(-1),wide=same&&to-from>=DAY;
   const why=b.includes("capitulation_floor")&&!m.overlays.includes("capitulation_floor")?"BTC перестанет быть исторически дешёвым":b.includes("recovery_floor")&&!m.overlays.includes("recovery_floor")?"признаков разворота станет меньше двух":m.overlays.includes("recovery_floor")?"признаки разворота держатся":known(m.strategic)&&m.strategic!==S.regime?.strategic?`режим станет ${reg(m.strategic)}`:null;
   const lo=Math.min(...p.near.map(x=>x.price)),hi=Math.max(...p.near.map(x=>x.price));
-  return{kind:m.pct<t?"down":"up",pct:m.pct,from,to:wide?to:from,why,title:`Дальше — ${pc(m.pct)}`,when:wide?`между ${dayWord(from)} и${NB}${dayWord(to)}`:dayName(from,now),range:wide?`${num(lo/1e3)}–${kusd(hi)}`:null,
-    text:`${why?cap1(why)+". ":""}${wide?`Если цена останется ${num(lo/1e3)}–${kusd(hi)}.`:"Если цена и данные не изменятся."}`};
+  return{kind:m.pct<t?"down":"up",pct:m.pct,from,to:wide?to:from,why,title:`Дальше — ${pc(m.pct)}`,when:wide?`между ${dayWord(from)} и${NB}${dayWord(to)}`:dayName(from,now),range:wide?`${num(lo/1e3)}${TO}${kusd(hi)}`:null,
+    text:`${why?cap1(why)+". ":""}${wide?`Если цена останется ${num(lo/1e3)}${TO}${kusd(hi)}.`:"Если цена и данные не изменятся."}`};
 }
 
 // ПРОГНОЗ. Границы и вероятности посчитал сборщик; «что бывало» — неизменяемая справка. На решение не влияет.

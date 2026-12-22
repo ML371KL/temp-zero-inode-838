@@ -161,6 +161,20 @@ for(const [re,why] of [
 assert.doesNotMatch(charts,/#[0-9a-fA-F]{3,8}\b|rgba?\(|(?:fill|stroke)="/,"цвет в разметке графика");
 {const vars=re=>[...(re.exec(css)?.[1]??"").matchAll(/--([\w-]+):/g)].map(x=>x[1]).sort(),light=vars(/:root\{([^}]*)\}/),dark=vars(/html\[data-theme=dark\]\{([^}]*)\}/);assert.ok(light.length>10);assert.deepEqual(light,dark,"тёмная тема обязана задавать каждый цвет светлой");}
 
+// ТЕСТ НЕ ЧИТАЕТ БОЕВОЕ СОСТОЯНИЕ. Сборщик загружает прошлый такт при импорте, а `npm run check` на сервере идёт перед сбором, с
+// рабочим кэшем. Тест, который грузит сборщик, обязан до этого назвать прошлое состояние пустым: первым импортом isolated-state.mjs
+// либо, при динамическом импорте, присваиванием PREVIOUS_STATE и PREVIOUS_PUBLIC выше по тексту.
+{
+  const {readdirSync,existsSync}=await import("node:fs"),dir=new URL("./",import.meta.url),loaders=[];
+  for(const f of readdirSync(dir).filter(x=>/-test\.mjs$/.test(x))){
+    const text=readFileSync(new URL(f,dir),"utf8"),fixed=/^import\s[^;]*?from\s+"\.\/fetch-snapshot\.mjs"/m.exec(text),late=/\bimport\("\.\/fetch-snapshot\.mjs"\)/.exec(text);if(!fixed&&!late)continue;loaders.push(f);
+    const first=/^import\b[^;]*;/m.exec(text)?.[0]==='import "./isolated-state.mjs";',named=["PREVIOUS_STATE","PREVIOUS_PUBLIC"].every(k=>{const i=text.indexOf(`process.env.${k}=`);return i>=0&&late&&i<late.index});
+    assert.ok(first||(!fixed&&named),`${f} загружает сборщик с рабочим прошлым состоянием: первым импортом нужен "./isolated-state.mjs"`);
+  }
+  assert.ok(loaders.length>=8,"ни один тест не загружает сборщик — проверка прошла бы впустую");
+  const isolated=readFileSync(new URL("isolated-state.mjs",dir),"utf8");for(const k of ["PREVIOUS_STATE","PREVIOUS_PUBLIC"]){const path=new RegExp(`process\\.env\\.${k}="([^"]+)"`).exec(isolated)?.[1];assert.ok(path&&!existsSync(new URL(`../${path}`,import.meta.url)),`isolated-state.mjs: ${k} обязан указывать на файл, которого нет`)}
+}
+
 // Загрузчик, переданный в loadDataset по имени, вызывается БЕЗ аргументов — если он сам
 // не попросил кэш через cacheAware. Проверка появилась после того, как обратное стоило
 // суток источнику золота: `loader(cached)` отдавал кэш всем подряд первым позиционным

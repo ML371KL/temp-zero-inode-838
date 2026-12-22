@@ -1,3 +1,4 @@
+import "./isolated-state.mjs";
 import assert from "node:assert/strict";
 import { ACTION_GATE_V1, evaluateActionGateV1 } from "../docs/action-gate-v1.mjs";
 import { MODEL_POLICY_V1 } from "../docs/model-policy-v1.mjs";

@@ -1,6 +1,7 @@
 // Выпуск 2.16.0: чистые функции новых слоёв данных сборщика — сверка дневных свечей (П5), OI в монетах в
 // строках истории (П4). Правила набора v3 (подтверждение аварии, выход пола капитуляции, порог OI) проверяет
 // policy-v3-candidate-test, проводку в сборщике — collector-e2e-test. Подключается из unit-test.mjs.
+import "./isolated-state.mjs";
 import assert from "node:assert/strict";
 import { reconcileDailyClosesV1, parseKrakenOhlc, validateCandleRefs, dailyCloseRepairWarning, withOiInCoinsV3, DAILY_CLOSE_TOLERANCE, buildDataWarningsV1,
   parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC, ETF_LEG_NAMES, cftcBranchV3 } from "./fetch-snapshot.mjs";
