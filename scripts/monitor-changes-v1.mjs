@@ -38,6 +38,7 @@ function blockText(key,b){
   if(from==="supportive"&&to==="neutral")return`${name} вышел из благоприятной полосы`;
   return`${name} перешёл из ${from==="adverse"?"неблагоприятной":"благоприятной"} полосы в ${to==="adverse"?"неблагоприятную":"благоприятную"}`;
 }
+const ORDINAL=["первом","втором","третьем","четвёртом","пятом"],ORDINAL_NOM=["первый","второй","третий","четвёртый","пятый"];
 const compactFamily=f=>({block:f.block??null,family:f.family??null,id:f.id??null,name:f.name??null,from:f.from??null,to:f.to??null});
 const compactDetector=d=>({id:d.id??null,from:d.from??null,to:d.to??null});
 
@@ -54,7 +55,29 @@ function regimeCause(birth,from,to){
   return{text:parts.join("; "),families:crossed.length||!detectors.length?families:[],detectors};
 }
 
-function overlayCause(diff,overlaysFrom,overlaysTo){
+// КАКОЕ ОКНО MVRV ПЕРЕСЕКЛО ПОРОГ (выпуск 2.17.0). «Дёшево» у набора v3 — согласие двух окон: четырёх лет и всей
+// истории. 11.12.2026 журнал написал «пол капитуляции включён: перцентиль MVRV 2,7 → 2,4» при пороге 10: названо
+// было окно четырёх лет, а порог пересекла вся история. Причина — окно, которое перешло порог; у снятия пола на
+// третьем фиксе подряд пересечение было раньше, и называется окно, стоящее выше порога. null — решение не
+// набора v3 или перцентилей в записи нет: тогда текст прежний.
+const VAL=POLICY_V3_CANDIDATE.scoring.valuation;
+const pct1=x=>num(Number(x).toFixed(1));
+function mvrvWindowCause(diff,decision,{key,on}){
+  const I=decision?.inputs,two=I?.deep_window_used===true;
+  if(!I||typeof I.deep_window_used!=="boolean"||!finite(I.mvrv_percentile)||(two&&!finite(I.mvrv_percentile_deep)))return null;
+  const limit=key==="capitulation_floor"?VAL.cheap_max_percentile:VAL.recovery_anchor_below_percentile,cheap=x=>key==="capitulation_floor"?Number(x)<=limit:Number(x)<limit;
+  const windows=[["mvrv_percentile","за 4 года"],...(two?[["mvrv_percentile_deep","по всей истории"]]:[])].map(([field,label])=>{const d=diff?.[field],to=Number(I[field]);return{label,to,from:d&&finite(d.from)?Number(d.from):to};});
+  const line=w=>`перцентиль MVRV ${two?`${w.label} `:""}${w.from===w.to?pct1(w.to):`${pct1(w.from)} → ${pct1(w.to)}`}`,bound=key==="capitulation_floor"?`порог ${limit}`:`порог ${limit}, нужно ниже`;
+  if(on){
+    const crossed=windows.filter(w=>!cheap(w.from)&&cheap(w.to));
+    return crossed.length?`${crossed.map(line).join(", ")} (${bound})`:windows.every(w=>cheap(w.to))?`${windows.map(line).join(", ")} (${bound})`:null;
+  }
+  const above=windows.filter(w=>!cheap(w.to));
+  if(!above.length)return null;
+  const crossed=above.filter(w=>cheap(w.from)),need=I.capitulation_floor?.need,fixes=key==="capitulation_floor"&&Number.isInteger(need)&&ORDINAL[need-1]?` ${ORDINAL_NOM[need-1]} фикс подряд`:"";
+  return`${(crossed.length?crossed:above).map(line).join(", ")} — ${key==="capitulation_floor"?"выше":"не ниже"} порога ${limit}${fixes}`;
+}
+function overlayCause(diff,overlaysFrom,overlaysTo,decision=null){
   const added=overlaysTo.filter(o=>!overlaysFrom.includes(o)),removed=overlaysFrom.filter(o=>!overlaysTo.includes(o));
   const head=[...added.map(o=>`${OVERLAY[o]||o} включён`),...removed.map(o=>`${OVERLAY[o]||o} снят`)].join(", ");
   // Семьи бывают причиной только у пола recovery — это его три подтверждения. Полы капитуляции и
@@ -64,7 +87,9 @@ function overlayCause(diff,overlaysFrom,overlaysTo){
   const allFamilies=Array.isArray(diff?.families)?diff.families:[];
   const families=recovery?allFamilies.filter(f=>RECOVERY_LEGS.includes(f.id)).slice(0,4):[];
   const detectors=(Array.isArray(diff?.detectors)?diff.detectors:[]).filter(d=>VERDICT_DETECTORS.includes(d.id));
-  const mvrv=diff?.mvrv_percentile&&finite(diff.mvrv_percentile.from)&&finite(diff.mvrv_percentile.to)?`перцентиль MVRV ${num(Number(diff.mvrv_percentile.from).toFixed(1))} → ${num(Number(diff.mvrv_percentile.to).toFixed(1))}`:null;
+  // У набора v3 полы стоят на двух окнах MVRV: названо то, что пересекло порог.
+  const floorKey=recovery?"recovery_floor":[...added,...removed].includes("capitulation_floor")?"capitulation_floor":null,own=floorKey?mvrvWindowCause(diff,decision,{key:floorKey,on:added.includes(floorKey)}):null;
+  const mvrv=own??(diff?.mvrv_percentile&&finite(diff.mvrv_percentile.from)&&finite(diff.mvrv_percentile.to)?`перцентиль MVRV ${num(Number(diff.mvrv_percentile.from).toFixed(1))} → ${num(Number(diff.mvrv_percentile.to).toFixed(1))}`:null);
   // Якорь «оценка низкая» (перцентиль MVRV через порог) называется, только когда семьи-подтверждения
   // не менялись: иначе причина — в них, а суточный сдвиг перцентиля — фон.
   const reasons=[...families.map(familyText),...(mvrv&&!families.length?[mvrv]:[])];
@@ -73,10 +98,10 @@ function overlayCause(diff,overlaysFrom,overlaysTo){
 }
 
 // Причина смены. `regimeBirth` годится, только если это рождение ИМЕННО принятого кандидата.
-export function targetChangeCauseV1({kind,strategicFrom,strategicTo,overlaysFrom=[],overlaysTo=[],regimeBirth=null,tickDiff=null,candidateSince=null}={}){
+export function targetChangeCauseV1({kind,strategicFrom,strategicTo,overlaysFrom=[],overlaysTo=[],regimeBirth=null,tickDiff=null,candidateSince=null,decision=null}={}){
   const birth=regimeBirth?.strategic&&regimeBirth.strategic.candidate===strategicTo?regimeBirth.strategic:null;
   const regime=kind==="overlay"?null:regimeCause(birth,strategicFrom,strategicTo);
-  const overlay=kind==="regime"?null:overlayCause(tickDiff,overlaysFrom,overlaysTo);
+  const overlay=kind==="regime"?null:overlayCause(tickDiff,overlaysFrom,overlaysTo,decision);
   const blocks=[overlay,regime].filter(Boolean);
   return{
     text:blocks.map(x=>x.text).join("; "),
@@ -104,7 +129,6 @@ function policySwitchCause(policySwitch,{strategicFrom,strategicTo,overlaysFrom,
 // 40 → 60 → 80 % по фиксам подряд с подтверждённым детектором; после пропущенных суток счёт фиксов
 // начинается заново, и пол опускается на первую ступень. Причина давней смены режима (regime_birth
 // текущего кандидата) на таком шаге была бы ложной — названа ступень.
-const ORDINAL=["первом","втором","третьем","четвёртом","пятом"];
 function floorStepCause(decision,from,to){
   const total=POLICY_V3_CANDIDATE.floor_ladder_pct.length,closes=decision?.inputs?.floor_closes;
   const rung=Number.isInteger(closes)&&closes>=1&&closes<=total?closes:null,head=`пол восстановления: ${rung?`ступень ${rung} из ${total}`:`ступень изменилась`}`;
@@ -126,7 +150,7 @@ export function targetChangeRecordV1({at,price,previous,decision,regimeBirth=nul
     ?{text:`старт наблюдения: режим «${REGIME[strategicTo]||strategicTo}»`,families:[],detectors:[],candidate_since:null}
     :policySwitch?policySwitchCause(policySwitch,{strategicFrom,strategicTo,overlaysFrom,overlaysTo})
     :floorStep?floorStepCause(decision,from,to)
-    :targetChangeCauseV1({kind,strategicFrom,strategicTo,overlaysFrom,overlaysTo,regimeBirth,tickDiff,candidateSince});
+    :targetChangeCauseV1({kind,strategicFrom,strategicTo,overlaysFrom,overlaysTo,regimeBirth,tickDiff,candidateSince,decision});
   return{
     t:at,from_pct:start?null:Number(from),to_pct:Number(to),direction:start?"start":Number(to)>Number(from)?"up":"down",price:finite(price)?Number(price):null,
     strategic_from:strategicFrom,strategic_to:strategicTo,overlays_from:overlaysFrom,overlays_to:overlaysTo,kind,cause,

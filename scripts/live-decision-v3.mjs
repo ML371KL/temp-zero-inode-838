@@ -100,7 +100,8 @@ function regimeTargets(floorCloses,cheap){
  */
 // integrity — результат integrityConfirmStepV3 этого прогона (ревизия 3): его счёт снимков с разбросом
 // площадок переносится в записи решения к следующему прогону; null — сборщик его не посчитал.
-export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null,integrity=null}={}){
+// degradedInputs — сколько входов правила сборщик прочитал с правкой, понижающей качество (сутки перекладки бирж).
+export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null,integrity=null,degradedInputs=0}={}){
   const v=isObject(view)?view:null,policyHash=POLICY_SUITE_V3.contract_sha256;
   const state=str(v?.state),hard=state===EMERGENCY,known=hard||LIVE_REGIMES_V3.includes(state);
   const target=num(v?.target_pct),actionable=known&&target!==null&&target>=0&&target<=100;
@@ -123,11 +124,12 @@ export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineErro
     mvrv_percentile:num(record?.mvrv_percentile),mvrv_percentile_deep:num(record?.mvrv_percentile_deep),deep_window_used:typeof record?.deep_window_used==="boolean"?record.deep_window_used:null,
     recovery_state:str(record?.recovery?.state),macro_shock_state:str(record?.macro_shock_state),
   };
-  const q=v1Decision?.quality||{},coverageOk=q.critical_coverage_ok===true;
+  const q=v1Decision?.quality||{},coverageOk=q.critical_coverage_ok===true,degraded=Math.max(0,Number(degradedInputs)||0);
   const quality={
-    status:!coverageOk||!actionable?"paused":(Number(q.stale_or_partial_sources)||0)||(Number(q.quality_affecting_revision_alerts)||0)?"degraded":"good",
+    status:!coverageOk||!actionable?"paused":(Number(q.stale_or_partial_sources)||0)||(Number(q.quality_affecting_revision_alerts)||0)||degraded?"degraded":"good",
     critical_coverage_ok:coverageOk,stale_or_partial_sources:Number(q.stale_or_partial_sources)||0,revision_alerts:Number(q.revision_alerts)||0,
     quality_affecting_revision_alerts:Number(q.quality_affecting_revision_alerts)||0,audit_revision_alerts:Number(q.audit_revision_alerts)||0,
+    ...(degraded?{degraded_inputs:degraded}:{}),
   };
   // Хэш входов: то, что прочитал движок на фиксе, плюс обязательства прежней записи (её input_hash
   // покрывает баллы всех карточек и винтажи источников этого прогона).
