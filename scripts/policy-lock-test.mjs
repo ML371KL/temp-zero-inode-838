@@ -1,3 +1,4 @@
+import { pageSource } from "./page-source.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { POLICY_V1, allocationTargetV1, applyStrategicDetectorPolicyV1, policyMetadataV1 } from "../docs/policy-v1.mjs";
@@ -68,7 +69,7 @@ assert.equal(verdict("defensive",{recoveryState:"good"}),"transition");
 assert.equal(verdict("defensive",{recoveryState:"good",macroShockState:"fired"}),"defensive");
 
 const collector=readFileSync(new URL("./fetch-snapshot.mjs",import.meta.url),"utf8");
-const html=readFileSync(new URL("../docs/index.html",import.meta.url),"utf8");
+const html=pageSource();
 assert.match(collector,/from "\.\.\/docs\/policy-v1\.mjs"/,"snapshot engine must consume policy-v1 directly");
 assert.match(html,/from "\.\/policy-v1\.mjs"/,"frontend must consume policy-v1 directly");
 assert.doesNotMatch(collector,/from\s+["'][^"']*backtest|readFileSync\([^)]*backtest[\\/]out/i,"live engine must never consume backtest output");

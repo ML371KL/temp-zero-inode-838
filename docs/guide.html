@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://openrouter.ai; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<title>Как это работает — Bitcoin</title>
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="%23131A25"/><path d="M0 20h9v-9h9v13h14v8H0z" fill="%23E98A0C"/><path d="M18 3v29" stroke="%23fff" stroke-width="2"/></svg>'>
+<script>
+/* Тема ставится ДО первой отрисовки, иначе тёмная страница моргнёт белым.
+   Ключ общий с хабом NEXUS и соседними панелями — выбор темы переезжает между сайтами.
+
+   С 20:00 до 07:00 по часам устройства панель открывается тёмной, что бы ни было
+   выбрано раньше, а постоянный выбор при этом НЕ затирается: утром вернётся он.
+   Запиши мы навязанную тёмную в память — один вечер сделал бы её «последней темой»
+   навсегда, и правило съело бы себя. Переключение в эти часы живёт в sessionStorage:
+   переживает перезагрузку страницы, исчезает с закрытием вкладки.
+
+   Правило лежит здесь одной копией — переключатель ниже берёт его через window.__theme
+   и не повторяет: две копии однажды разошлись бы, и вечер начинался бы в разное время. */
+(function () {
+  var KEY = "nexus-theme", NIGHT_KEY = "nexus-theme-tonight";
+  var NIGHT_FROM = 20, NIGHT_TO = 7;
+  function isNight(d) { var h = (d || new Date()).getHours(); return h >= NIGHT_FROM || h < NIGHT_TO; }
+  function read(store, key) {
+    try { var v = window[store].getItem(key); return v === "light" || v === "dark" ? v : null; }
+    catch (e) { return null; }
+  }
+  function stored() { return read("localStorage", KEY); }
+  function resolve() {
+    if (isNight()) return read("sessionStorage", NIGHT_KEY) || "dark";
+    return stored() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  }
+  function remember(theme) {
+    try {
+      if (isNight()) window.sessionStorage.setItem(NIGHT_KEY, theme);
+      else window.localStorage.setItem(KEY, theme);
+    } catch (e) { /* приватный режим: выбор просто не переживёт вкладку */ }
+  }
+  try { document.documentElement.dataset.theme = resolve(); }
+  catch (e) { document.documentElement.dataset.theme = "light"; }
+  window.__theme = { isNight: isNight, stored: stored, resolve: resolve, remember: remember,
+                     NIGHT_FROM: NIGHT_FROM, NIGHT_TO: NIGHT_TO };
+})();
+</script>
+<link rel="preload" href="fonts/geologica-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="wrap guide">
+<header class="top" style="padding:0"><a class="brand" href="./"><i></i>Bitcoin</a><div class="tools"><button class="btn" id="themeBtn" type="button">Тема</button></div></header>
+<h1>Как это работает</h1>
+<p>Панель отвечает на один вопрос: какую долю лимита держать в биткоине. Долю раз в сутки считает сервер по постоянным правилам. Страница только показывает решение и то, что его окружает.</p>
+<nav><a href="#share">Как получается доля</a><a href="#read">Как читать страницу</a><a href="#ind">Показатели</a><a href="#sig">Сигналы</a><a href="#words">Слова</a><a href="#now">Решение сейчас</a></nav>
+<section id="share"><h2>Как получается доля</h2><div id="method"></div></section>
+<section id="read"><h2>Как читать страницу</h2><div id="reading"></div></section>
+<section id="ind"><h2>Показатели</h2><div class="scroll" id="indicators"></div></section>
+<section id="sig"><h2>Сигналы</h2><dl id="signals"></dl></section>
+<section id="words"><h2>Слова</h2><p>Слева — как сказано на странице, справа — как то же самое называют журнал, документы и бот.</p><dl id="wordlist"></dl></section>
+<section id="now"><h2>Решение сейчас</h2><div id="status"><p class="q">Снимок загружается.</p></div></section>
+<p style="margin-top:40px"><a href="./">Вернуться к панели</a></p>
+</main>
+<script type="module">
+import { methodParts, readingParts, policyFacts, indicatorRows, SIGNALS, WORDS } from "./guide.mjs";
+import { esc } from "./charts.mjs";
+const $=id=>document.getElementById(id),part=([t,x])=>`<h3>${esc(t)}</h3><p>${esc(x)}</p>`,cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
+function fill(S){
+  $("method").innerHTML=methodParts(S).map(part).join("");$("reading").innerHTML=readingParts().map(part).join("");
+  $("indicators").innerHTML=`<table><thead><tr><th>Показатель</th><th>О чём он</th><th>Где</th></tr></thead><tbody>${indicatorRows(S).map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(cap(r.what))}</td><td>${esc(r.block)}${r.vote===false?"<br><span class=\"q\">для справки</span>":""}</td></tr>`).join("")}</tbody></table>`;
+  $("signals").innerHTML=SIGNALS.map(([t,x])=>`<dt>${esc(t)}</dt><dd>${esc(cap(x))}.</dd>`).join("");$("wordlist").innerHTML=WORDS.map(([a,b])=>`<dt>${esc(cap(a))}</dt><dd>${esc(b)}</dd>`).join("");
+  if(S){const P=policyFacts(S);$("status").innerHTML=`<p><b>${esc(P.name)}</b>, ${esc(P.since)}.</p><p>${esc(P.decision)}</p><p>${esc(P.frozen)}</p>`}
+}
+fill(null);
+fetch("./snapshot.json?ts="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject()).then(fill).catch(()=>{$("status").innerHTML='<p class="q">Снимок сейчас недоступен.</p>'});
+const word=()=>{$("themeBtn").textContent=document.documentElement.dataset.theme==="dark"?"Светлая":"Тёмная"};word();
+$("themeBtn").onclick=()=>{const n=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=n;window.__theme.remember(n);word()};
+</script>
+</body>
+</html>

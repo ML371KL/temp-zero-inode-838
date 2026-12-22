@@ -89,6 +89,11 @@ Deribit options, risk of the current share, a fixed historical reference), `even
 primary is healthy no longer lowers it, and exchange migration days lower it while they are inside the 7-day
 flow leg. Open interest and funding cover Binance and Bybit; the leverage block still has zero strategic weight.
 
+Release 2.18.0 (new page) changes no rule and no hash. It adds descriptive fields computed after the decision:
+`target_path` (what the suite would do over 60 days if price and data stay put, walked with the engine's own
+steps), `cycle_chart`, `rule_facts` (the numbers behind three family scores whose cards print something else) and
+`outlook.risk.levels`.
+
 ### Decision record, 2026-12-05 — suite v3, revision 2 (release 2.16.0)
 
 - **Approved** by the owner on 2026-12-05. **Basis:** the audit of 2026-12-05 (sections 6.2–6.4, 8).

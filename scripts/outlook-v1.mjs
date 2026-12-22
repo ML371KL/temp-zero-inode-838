@@ -155,12 +155,12 @@ export function historyStateV1(trend){
 }
 /*
  * РИСК В ДЕНЬГАХ — в процентах лимита B. Обычное месячное колебание — доля × IV ближней экспирации / √12.
- * Потеря — если BTC придёт на нижние границы прогноза: две трети и девять из десяти исходов.
+ * Потеря — если BTC придёт на нижние границы прогноза: две трети и девять из десяти исходов. levels — итог у круглых уровней.
  */
 export function buildRiskV1({targetPct=null,price=null,horizons=[]}={}){
   if(!fin(targetPct)||!fin(price)||!(price>0)||!horizons.length)return null;
   const loss=usd=>round(targetPct*(usd/price-1),1);
-  return{target_pct:targetPct,month_move_pct:round(targetPct*horizons[0].iv_pct/100/Math.sqrt(12),1),losses:horizons.map(h=>({expiry:h.expiry,low68_usd:h.range68[0],low68_pct:loss(h.range68[0]),low90_usd:h.range90[0],low90_pct:loss(h.range90[0])}))};
+  return{target_pct:targetPct,levels:roundLevels(price).map(l=>({usd:l.usd,pct:loss(l.usd)})),month_move_pct:round(targetPct*horizons[0].iv_pct/100/Math.sqrt(12),1),losses:horizons.map(h=>({expiry:h.expiry,low68_usd:h.range68[0],low68_pct:loss(h.range68[0]),low90_usd:h.range90[0],low90_pct:loss(h.range90[0])}))};
 }
 
 /*
@@ -170,24 +170,35 @@ export function buildRiskV1({targetPct=null,price=null,horizons=[]}={}){
  * последние семь суток; окна сдвигаются, как сдвинутся на деле. Фикс читает MVRV за вчера.
  */
 const percentile=(values,v)=>{let less=0,equal=0;for(const x of values){if(x<v)less++;else if(x===v)equal++;}return(less+.5*equal)/values.length*100;};
-export function floorExitProjectionV1({mvrv=[],mvrvDeep=null,priceDaily=[],price=null,nextFixAt=null,clearFixes=0,need=3,cheapMax=10,windowDays=1460,maxDays=60}={}){
+// Что фиксы прочитают в MVRV, если цена останется на месте: по фиксу на сутки — перцентили окна четырёх лет и всей
+// истории. Общая ходка для срока снятия пола и пути доли (page-fields-v1.mjs).
+export function mvrvFixesV1({mvrv=[],mvrvDeep=null,priceDaily=[],price=null,nextFixAt=null,windowDays=1460,maxDays=60}={}){
   const day=t=>Math.floor(t/DAY),clean=a=>(Array.isArray(a)?a:[]).filter(p=>p&&fin(p.t)&&fin(p.v)&&p.v>0),own=clean(mvrv),deep=clean(mvrvDeep),close=new Map(clean(priceDaily).map(p=>[day(p.t),p.v]));
   const tail=last(own),fix=Date.parse(nextFixAt);
-  if(!tail||own.length<30||!fin(price)||!(price>0)||!fin(fix)||!(need>0))return null;
+  if(!tail||own.length<30||!fin(price)||!(price>0)||!fin(fix))return null;
   const mv=new Map(own.map(p=>[day(p.t),p.v])),realized=d=>close.has(d)&&mv.has(d)?close.get(d)/mv.get(d):null,d0=day(tail.t),r0=realized(d0),r7=realized(d0-7);
   if(!fin(r0)||!fin(r7))return null;
-  const drift=(r0/r7)**(1/7),series=own.map(p=>({d:day(p.t),v:p.v})),all=deep.map(p=>p.v),deepLast=deep.length?day(last(deep).t):null;
+  const drift=(r0/r7)**(1/7),series=own.map(p=>({d:day(p.t),v:p.v})),all=deep.map(p=>p.v),deepLast=deep.length?day(last(deep).t):null,fixes=[];
   // Сутки между последним MVRV и фиксом дописываются по одному разу; первый фикс читает вчерашние.
-  let clear=clearFixes,at=d0,crossed=null;
+  let at=d0;
   for(let k=0;k<maxDays;k++){
     const fixDay=day(fix)+k;
     while(at<fixDay-1){at++;const v=price/(r0*drift**(at-d0));series.push({d:at,v});if(deepLast===null||at>deepLast)all.push(v);}
-    const v=last(series).v,window=series.filter(p=>p.d>at-windowDays).map(p=>p.v),cheap=percentile(window,v)<=cheapMax&&(!all.length||percentile(all,v)<=cheapMax);
-    if(cheap){clear=0;continue;}
-    crossed??=fix+k*DAY;clear++;
-    if(clear>=need)return{price_usd:round(price),drift_week_pct:round((drift**7-1)*100,1),first_clear_fix:new Date(crossed).toISOString(),exit_fix:new Date(fix+k*DAY).toISOString()};
+    const v=last(series).v,window=series.filter(p=>p.d>at-windowDays).map(p=>p.v);
+    fixes.push({at:fix+k*DAY,percentile:percentile(window,v),percentile_deep:all.length?percentile(all,v):null});
   }
-  return{price_usd:round(price),drift_week_pct:round((drift**7-1)*100,1),first_clear_fix:crossed?new Date(crossed).toISOString():null,exit_fix:null};
+  return{drift_week_pct:round((drift**7-1)*100,1),fixes};
+}
+export function floorExitProjectionV1({clearFixes=0,need=3,cheapMax=10,...rest}={}){
+  const path=mvrvFixesV1(rest);if(!path||!(need>0))return null;
+  let clear=clearFixes,crossed=null;
+  const out=exit=>({price_usd:round(rest.price),drift_week_pct:path.drift_week_pct,first_clear_fix:crossed===null?null:new Date(crossed).toISOString(),exit_fix:exit===null?null:new Date(exit).toISOString()});
+  for(const f of path.fixes){
+    if(f.percentile<=cheapMax&&(f.percentile_deep===null||f.percentile_deep<=cheapMax)){clear=0;continue;}
+    crossed??=f.at;clear++;
+    if(clear>=need)return out(f.at);
+  }
+  return out(null);
 }
 
 /*

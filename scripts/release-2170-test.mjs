@@ -1,5 +1,6 @@
 // Выпуск 2.17.0: прогноз из опционов, риск позиции, срок снятия пола, события, Binance и Bybit, причины качества и
 // причина смены пола. Чистые функции; проводку в снимке проверяет collector-e2e-test. Подключается из unit-test.mjs.
+import "./isolated-state.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { OUTLOOK_V1, EVENTS_V1, aboveAt, advanceTrail, buildImpliedV1, buildOutlookV1, buildRiskV1, calendarGapsV1, expiryInterest, failedOutlookV1, floorExitProjectionV1, historyStateV1, impliedDistribution, parseOptionName, pickHorizons, roundLevels, roundStep, trailPoint, upcomingEventsV1 } from "./outlook-v1.mjs";

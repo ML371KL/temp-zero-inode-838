@@ -10,3 +10,4 @@
 *.zst binary
 *.age binary
 *.enc binary
+*.woff2 binary

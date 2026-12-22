@@ -1,3 +1,4 @@
+import { pageSource } from "./page-source.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { POLICY_V1, allocationDecisionV1, applyStrategicDetectorPolicyV1 } from "../docs/policy-v1.mjs";
@@ -7,7 +8,7 @@ import { POLICY_SUITE_V1, policySuiteContractV1 } from "../docs/policy-suite-v1.
 import { buildDecisionRecordV1, compactDecisionInputsV1, policySuiteDigestV1, previousPolicyTargetV1, sha256 } from "./forward-monitor-v1.mjs";
 
 const collector=readFileSync(new URL("./fetch-snapshot.mjs",import.meta.url),"utf8").replace(/\r\n/g,"\n");
-const html=readFileSync(new URL("../docs/index.html",import.meta.url),"utf8");
+const html=pageSource();
 const locked=name=>{
   const start=`// POLICY-LOCK:${name}:START`,end=`// POLICY-LOCK:${name}:END`;
   const a=collector.indexOf(start),b=collector.indexOf(end);

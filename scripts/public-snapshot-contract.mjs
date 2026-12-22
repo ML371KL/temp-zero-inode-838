@@ -242,7 +242,7 @@ export function publicSnapshotAtLimitsWarningV1(projection) {
 // файла однажды уже останавливал публикацию. Обычный снимок несёт во всех этих полях около 1,5 КБ.
 // Худший случай на живых именах карточек (все 20 голосующих семей и все семь детекторов сменились в
 // одном снимке): tick_diff 3,3 КБ, regime_birth 4,8 КБ, два предупреждения 0,5 КБ, ноги 0,3 КБ.
-// Потолки — с запасом в два с половиной раза и больше; их сумма с выпуска 2.17.0 — 50 КБ при капе файла в 3 МБ.
+// Потолки — с запасом в два с половиной раза и больше; их сумма с полями страницы — 59 КБ при капе файла в 3 МБ.
 export const OPTIONAL_FIELD_MAX_BYTES = {
   regime_birth: 12_000,
   tick_diff: 8_000,
@@ -251,10 +251,13 @@ export const OPTIONAL_FIELD_MAX_BYTES = {
   quality_reasons: 1_500,
   outlook: 12_000,
   events: 2_500,
+  target_path: 2_500,
+  cycle_chart: 6_000,
+  rule_facts: 600,
   diagnostics: 6_000,
   etf_legs: 2_000,
 };
-export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "diagnostics"];
+export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "rule_facts", "diagnostics"];
 
 const REGIME_LABELS = new Set(["constructive", "unconfirmed_positive", "transition", "deteriorating", "defensive", "insufficient", "emergency",
   "spot_led", "balanced", "overheated_supported", "fragile", "demand_break", "deleveraging", "short_squeeze"]);
@@ -393,7 +396,7 @@ function outlookProblems(value) {
   });
   if (value.risk !== null) {
     const r = value.risk;
-    if (!isObject(r) || !pctOk(r.target_pct) || !isNumber(r.month_move_pct) || r.month_move_pct < 0 || !Array.isArray(r.losses) || !r.losses.every(l => isObject(l) && isText(l.expiry) && isNumber(l.low68_pct) && isNumber(l.low90_pct) && l.low90_pct <= l.low68_pct)) out.push("outlook.risk: нужны доля, месячное колебание и потери на нижних границах");
+    if (!isObject(r) || !pctOk(r.target_pct) || !isNumber(r.month_move_pct) || r.month_move_pct < 0 || !Array.isArray(r.losses) || !r.losses.every(l => isObject(l) && isText(l.expiry) && isNumber(l.low68_pct) && isNumber(l.low90_pct) && l.low90_pct <= l.low68_pct) || (r.levels !== undefined && !(Array.isArray(r.levels) && r.levels.every(l => isObject(l) && isNumber(l.usd) && isNumber(l.pct))))) out.push("outlook.risk: нужны доля, месячное колебание и потери на нижних границах");
   }
   if (!value.trail.every((p, i) => isObject(p) && isIsoTime(p.t) && isObject(p.e) && (i === 0 || Date.parse(p.t) >= Date.parse(value.trail[i - 1].t)))) out.push("outlook.trail: точки по возрастанию времени");
   return out;
@@ -401,6 +404,26 @@ function outlookProblems(value) {
 function eventsProblems(value) {
   if (!Array.isArray(value)) return ["events: ожидался массив"];
   return value.flatMap((e, i) => isObject(e) && isText(e.key) && isText(e.title) && isIsoTime(e.at) && /^https:\/\//.test(String(e.url || "")) && (e.oi_btc === undefined || isNumber(e.oi_btc)) && (i === 0 || Date.parse(e.at) >= Date.parse(value[i - 1]?.at)) ? [] : [`events[${i}]: нужны key, title, at по возрастанию и ссылка`]);
+}
+// Путь доли «если цена и данные не изменятся» — только для страницы: шаги по возрастанию времени, доли — из лестницы.
+const PATH_REGIMES = new Set(["defensive", "deteriorating", "transition", "unconfirmed_positive", "constructive"]);
+function targetPathProblems(value) {
+  if (!isObject(value) || !isNumber(value.price_usd) || !(value.price_usd > 0) || !isNumber(value.from_pct) || !isIsoTime(value.until) || !Array.isArray(value.steps)) return ["target_path: нужны price_usd, from_pct, until и steps"];
+  if (value.near !== undefined && !(Array.isArray(value.near) && value.near.every(x => isObject(x) && isNumber(x.price_usd) && (x.at === null ? x.target_pct === null : isIsoTime(x.at) && isNumber(x.target_pct))))) return ["target_path.near: нужны цена, срок и доля"];
+  return value.steps.flatMap((x, i) => isObject(x) && isIsoTime(x.at) && [x.target_pct, x.base_target_pct].every(v => isNumber(v) && v >= 0 && v <= 100) && PATH_REGIMES.has(x.strategic) && Array.isArray(x.overlays) && x.overlays.every(isText) && Date.parse(x.at) <= Date.parse(value.until) && (i === 0 || Date.parse(x.at) > Date.parse(value.steps[i - 1]?.at)) ? [] : [`target_path.steps[${i}]: нужны at по возрастанию, доли, режим и полы`]);
+}
+// График цикла: недельные точки, ряды одной длины, последняя — с ценой.
+function cycleChartProblems(value) {
+  if (!isObject(value) || !isIsoTime(value.as_of) || value.step_days !== 7) return ["cycle_chart: нужны as_of и step_days"];
+  const rows = [value.price, value.ma_200w, value.cost];
+  if (!rows.every(r => Array.isArray(r) && r.length > 8 && r.length === value.price?.length && r.every(v => v === null || (isNumber(v) && v > 0)))) return ["cycle_chart: price, ma_200w и cost — ряды одной длины"];
+  return isNumber(value.price.at(-1)) ? [] : ["cycle_chart: последняя точка обязана быть с ценой"];
+}
+// Числа правила у показателей, где карточка печатает другое: семья — null или плоский набор чисел, у сети и тренда — с баллом.
+const RULE_FACTS = { network: ["score", "hashrate_pct", "difficulty_pct"], trend: ["score", "close_usd", "to_20w_pct", "to_200d_pct", "to_200w_pct"], institutional: ["managers_4w_pp", "hedge_shorts_4w_pp"] };
+function ruleFactsProblems(value) {
+  if (!isObject(value)) return ["rule_facts: ожидался объект"];
+  return Object.entries(value).flatMap(([k, v]) => v === null || (Object.hasOwn(RULE_FACTS, k) && isObject(v) && Object.entries(v).every(([f, x]) => RULE_FACTS[k].includes(f) && (x === null || isNumber(x))) && (!RULE_FACTS[k].includes("score") || isNumber(v.score))) ? [] : [`rule_facts.${k}: ожидались числа семьи`]);
 }
 function dataWarningsProblems(value) {
   if (!Array.isArray(value)) return ["data_warnings: ожидался массив"];
@@ -439,6 +462,9 @@ const OPTIONAL_FIELD_CHECKS = {
   quality_reasons: qualityReasonsProblems,
   outlook: outlookProblems,
   events: eventsProblems,
+  target_path: targetPathProblems,
+  cycle_chart: cycleChartProblems,
+  rule_facts: ruleFactsProblems,
   diagnostics: diagnosticsProblems,
   etf_legs: etfLegsProblems,
 };
