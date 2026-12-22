@@ -49,36 +49,45 @@
 /* Снимок запрашивается сразу, не дожидаясь модулей: на телефоне это главный вес страницы. */
 window.__first=fetch("./snapshot.json?ts="+Date.now(),{cache:"no-store"});window.__first.catch(function(){});
 </script>
-<link rel="preload" href="fonts/geologica-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/geologica-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="modulepreload" href="app.mjs"><link rel="modulepreload" href="view.mjs"><link rel="modulepreload" href="charts.mjs"><link rel="modulepreload" href="ai.mjs"><link rel="modulepreload" href="action-gate-v1.mjs"><link rel="modulepreload" href="policy-v1.mjs"><link rel="modulepreload" href="model-policy-v1.mjs"><link rel="modulepreload" href="execution-policy-v1.mjs"><link rel="modulepreload" href="policy-suite-v3.mjs"><link rel="modulepreload" href="policy-v3-candidate.mjs"><link rel="modulepreload" href="policy-v2-candidate.mjs"><link rel="modulepreload" href="outlook-reference-v1.mjs">
 <link rel="stylesheet" href="page.css">
 </head>
 <body class="loading">
+<header class="top"><div class="wrap">
+  <a class="brand" href="#hero">Bitcoin</a><a class="mini" href="#hero" id="mini"></a><span class="px n" id="price"></span>
+  <nav aria-label="Разделы"><a href="#why">Почему</a><a href="#price-sec">Цена</a><a href="#market-sec">Показатели</a><a href="#signals">Сигналы</a><a href="#result-sec">Результат</a></nav>
+  <div class="tools"><a href="#data" id="updated">загрузка…</a><button id="refresh" type="button">Обновить</button><button id="themeBtn" type="button" title="Светлая или тёмная тема"><span id="themeWord">Тема</span></button></div>
+</div></header>
 <div class="banner" id="override" hidden></div>
 <div class="banner demo" id="demoBanner" hidden></div>
-<section class="hero" id="hero">
-  <header class="wrap top">
-    <a class="brand" href="#hero"><i></i>Bitcoin</a><span class="px n" id="price"></span><span class="moves n" id="moves"></span>
-    <div class="tools"><a href="#data" id="updated">загрузка…</a><button class="btn" id="refresh" type="button">Обновить</button><button class="btn" id="themeBtn" type="button" title="Светлая или тёмная тема"><span id="themeWord">Тема</span></button></div>
-  </header>
-  <div class="wrap verdict skel" id="strategy"><div><div class="num">00<small>%</small></div><div class="unit">доля от вашего лимита</div></div><div class="say"><h1>Загружаю решение</h1><p>Снимок сервера ещё в пути.</p></div></div>
-  <figure class="fig timeline" id="timeline"></figure>
-  <div class="wrap key tlkey" id="tlKey" hidden></div>
+<section class="hero wrap" id="hero">
+  <div class="verdict skel" id="strategy"><div><div class="eye">Доля биткоина</div><div class="num">00%</div><div class="unit">от вашего лимита</div></div><div class="say"><h1>Загружаю решение</h1><p>Снимок сервера ещё в пути.</p></div></div>
+  <figure class="scale" id="scale" hidden></figure>
+  <div class="facts" id="facts" hidden></div>
+  <p class="note" id="hint" hidden></p>
 </section>
-<nav class="bar" id="bar" aria-label="Разделы"><div class="wrap"><a class="mini" href="#hero" id="mini"></a><a href="#why">Почему</a><a href="#change">Что изменит</a><a href="#price-sec">Цена</a><a href="#market-sec">Рынок</a><a href="#result-sec">Результат</a><a href="#ai">Спросить ИИ</a><a href="#data">Данные</a><a href="guide.html">Как это работает</a></div></nav>
 <main>
-<div class="wrap brief">
+<div class="wrap band two">
   <section id="why"></section>
   <section id="change"></section>
-  <div><section id="odds"></section><section class="ahead" id="ahead" hidden></section></div>
 </div>
-<section class="tint" id="price-sec" hidden><div class="wrap sec" id="priceBody"></div></section>
-<section id="market-sec"><div class="wrap sec"><div class="hd"><h2>Рынок сейчас</h2><p>Нажмите на строку — график, смысл и источник</p></div><div class="short" id="short"></div><div id="blocks"></div></div></section>
-<section class="tint" id="result-sec"><div class="wrap sec" id="monitoring"></div></section>
-<section id="log-sec"><div class="wrap sec"><div class="hd"><h2>Когда менялась доля</h2><p id="logSum"></p></div><div class="log" id="changeLog"></div></div></section>
-<section class="tint" id="ai"><div class="wrap sec"><div class="hd"><h2>Спросить ИИ</h2><p>Снимок уходит в OpenRouter напрямую из браузера</p></div>
-  <div class="ai">
+<section class="wrap band" id="price-sec" hidden>
+  <div class="hd"><div><h2>Цена</h2><p id="moves"></p></div><div class="seg" id="span" role="group" aria-label="Период графика"><button type="button" data-span="half">Полгода</button><button type="button" data-span="cycle">4 года</button></div></div>
+  <figure class="fig" id="timeline"></figure>
+  <div class="key" id="tlKey" hidden></div>
+  <div id="levels"></div>
+  <div class="two gap"><div id="odds"></div><div id="ahead"></div></div>
+  <div class="two gap" id="past"></div>
+</section>
+<section class="wrap band" id="market-sec"><div class="hd"><div><h2>Показатели</h2><p>Справа — балл от −2 до +2: против или за рост. Нажмите строку, чтобы увидеть график и пояснение.</p></div></div><div id="blocks"></div></section>
+<section class="wrap band" id="signals"></section>
+<section class="wrap band" id="result-sec"><div id="monitoring"></div></section>
+<section class="wrap band" id="log-sec"><div class="hd"><div><h2>Когда менялась доля</h2><p id="logSum"></p></div></div><figure class="fig" id="strip"></figure><div class="log" id="changeLog"></div></section>
+<section class="wrap band" id="data"></section>
+<div class="wrap foot">
+  <details class="panel" id="ai"><summary>Спросить ИИ <span>разбор снимка, нужен ваш ключ OpenRouter</span></summary><div class="ai">
     <select id="aiDepth" aria-label="Глубина разбора"><option value="deep" selected>Глубокий разбор</option><option value="brief">Краткая сводка</option></select>
     <input id="aiModel" list="aiModels" value="anthropic/claude-fable-5" aria-label="Модель OpenRouter" placeholder="модель">
     <datalist id="aiModels"><option value="anthropic/claude-fable-5"></option><option value="anthropic/claude-opus-4.8"></option><option value="openai/gpt-5.6-sol"></option><option value="openai/gpt-5.6-sol-pro"></option><option value="deepseek/deepseek-v4-pro"></option></datalist>
@@ -87,10 +96,11 @@ window.__first=fetch("./snapshot.json?ts="+Date.now(),{cache:"no-store"});window
     <label title="Ключ и модель сохранятся только в этом браузере. Снять галочку — стереть."><input type="checkbox" id="aiRemember"> запомнить на устройстве</label>
     <small id="aiStatus" role="status"></small>
   </div>
-  <div id="aiOut" hidden></div></div></section>
-<section id="data"><div class="wrap sec" id="sources"></div></section>
+  <div id="aiOut" hidden></div></details>
+  <a class="panel link" href="guide.html">Как это работает <span>как считается доля, показатели, слова</span></a>
+</div>
 </main>
-<footer class="wrap"><span id="foot"></span><span id="uiVersion"></span><a href="guide.html">Как это работает</a></footer>
+<footer class="wrap"><span id="foot"></span><span id="uiVersion"></span><a href="guide.html">Методика</a></footer>
 <script type="module" src="app.mjs"></script>
 </body>
 </html>
