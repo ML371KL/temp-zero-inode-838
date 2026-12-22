@@ -1043,6 +1043,9 @@ testAsync("без журнала причина строится из запис
   const text = r.sent[0].text;
   assert.match(text, /Причина: оценка спроса −31,3 → −18,8 \(вышла из неблагоприятной полосы\): «Позиции фондов во фьючерсах CME \(отчёт CFTC\)» −1 → 0 \(кандидат с 19\.08, 09:08 МСК\)/, text);
   assert.doesNotMatch(text, /Потоки в биткоин-ETF/);
+  // Кандидат родился на первом фиксе новой ревизии правил: причина — правила, а не рынок.
+  const ruled = await runBot(upgrade({ extra: { regime_birth: { strategic: { ...regime_birth.strategic, blocks: {}, families: [], detectors: [], note: "rules" } } } }));
+  assert.match(ruled.sent.find((m) => m.kind === "allocation").text, /Причина: изменились правила доли — ревизия набора/, ruled.sent[0].text);
 });
 
 testAsync("без журнала и без записи о рождении причина не выдумывается", async () => {
@@ -2087,6 +2090,36 @@ testAsync("уход на резервного поставщика со смен
     dataSnap("2026-12-14T03:08:00.000Z", [exSupply("растёт", -1, "13", "Coin Metrics (резерв)", MIGRATION_FIXED, "2026-12-13")], { sources: { coinmetrics: { state: "partial", source: "Coin Metrics (резерв)" } } }),
   ]);
   assert.match(r.sent.map((m) => m.text).join("\n"), /Запас биткоинов на биржах: сбалансировано → растёт/, JSON.stringify(r.sent.map((m) => m.text)));
+});
+
+// 22.12.2026: сухая цепочка выпуска — в такт выкладки FRED ушёл на резерв, и смена метода у карточки бирж ушла
+// строкой «сокращается → сбалансировано». Поставщик чужого набора к карточке не относится.
+testAsync("смена метода в такт, где сменился чужой поставщик, — всё равно не новость о значении", async () => {
+  const src = (fred) => ({ coinmetrics: { state: "ok", source: "coinmetrics" }, fred_DGS2: { state: "partial", source: fred } });
+  const r = await runBot([
+    dataSnap("2026-12-22T09:00:00.000Z", [exSupply("сокращается", 2, "12", "Coin Metrics · без суток переезда бирж", MIGRATION_RAW)], { sources: src("FRED API") }),
+    dataSnap("2026-12-22T09:15:00.000Z", [exSupply("сбалансировано", 0, "12", "Coin Metrics · без переезда бирж", MIGRATION_FIXED)], { sources: src("FRED CSV fallback") }),
+  ]);
+  assert.deepEqual(r.sent.map((m) => m.text), [], "ни строки «было → стало», ни пересчёта истории");
+});
+
+testAsync("ревизия набора правил: одно служебное сообщение, если доля не изменилась", async () => {
+  const suite = (revision) => ({ extra: { policy_suite: { id: "btc-decision-suite-v3", version: 3, supersedes: "btc-decision-suite-v1", ...(revision ? { revision } : {}) } } });
+  const cap = { active: true, clear_fixes: 0, need: 3 }, s = { state: "defensive", mvrv: 2, deep: 9, cap };
+  const r = await runBot([btcSnap({ t: at(15), ...s, ...suite(2) }), btcSnap({ t: at(30), ...s, ...suite(3) }), btcSnap({ t: at(45), ...s, ...suite(3) }), btcSnap({ t: at(60), ...s, ...suite(3) })]);
+  assert.deepEqual(r.sent.map((m) => m.kind), ["service"], JSON.stringify(r.sent.map((m) => m.text)));
+  const text = r.sent[0].text.replace(/\u00a0/g, " ");
+  assert.match(text, /Обновились правила доли биткоина: ревизия 3/);
+  assert.match(text, /Цель прежняя — 40%/);
+  assert.match(text, /Запас биткоинов на биржах больше не влияет на оценку спроса/);
+  assert.match(text, /балл тренда −1, а не −2/);
+  // Состояние бота до 2.17.0 ревизии не хранило: первый прогон новой ревизии — то же одно сообщение.
+  const before = await runBot([btcSnap({ t: at(15), ...s, ...suite(null) }), btcSnap({ t: at(30), ...s, ...suite(3) }), btcSnap({ t: at(45), ...s, ...suite(3) })]);
+  assert.deepEqual(before.sent.map((m) => m.kind), ["service"]);
+  // Доля сменилась в том же прогоне — о ревизии говорит сообщение о доле, второго нет. Без смены ревизии — тишина.
+  const moved = await runBot([btcSnap({ t: at(15), ...s, ...suite(2) }), btcSnap({ t: at(30), state: "transition", mvrv: 42, ...suite(3) }), btcSnap({ t: at(45), state: "transition", mvrv: 42, ...suite(3) })]);
+  assert.deepEqual(moved.sent.map((m) => m.kind).filter((k) => k !== "release"), ["allocation"]);
+  assert.deepEqual((await runBot([btcSnap({ t: at(15), ...s, ...suite(3) }), btcSnap({ t: at(30), ...s, ...suite(3) })])).sent, []);
 });
 
 testAsync("возврат источника к уже показанному значению и откат даты — не новости", async () => {

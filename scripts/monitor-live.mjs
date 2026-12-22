@@ -15,7 +15,7 @@ const PACKAGE_VERSION=JSON.parse(readFileSync(new URL("../package.json",import.m
 // Сверяются все модули, которые читает страница или по которым ведётся теневой учёт: кандидат v3
 // и объявление теневых утверждений опубликованы рядом со страницей, и их расхождение с
 // репозиторием — тот же класс отказа выкладки, что и у остальных.
-const PUBLISHED_ASSETS=["index.html","policy-v1.mjs","model-policy-v1.mjs","execution-policy-v1.mjs","policy-suite-v1.mjs","action-gate-v1.mjs","policy-v2-candidate.mjs","policy-v3-candidate.mjs","policy-suite-v3.mjs","shadow-hypotheses-v1.mjs"];
+const PUBLISHED_ASSETS=["index.html","policy-v1.mjs","model-policy-v1.mjs","execution-policy-v1.mjs","policy-suite-v1.mjs","action-gate-v1.mjs","policy-v2-candidate.mjs","policy-v3-candidate.mjs","policy-suite-v3.mjs","shadow-hypotheses-v1.mjs","outlook-reference-v1.mjs"];
 const normalizedAsset=text=>String(text).replace(/\r\n/g,"\n");
 
 export async function validatePublishedAssetsV1(snapshotUrl,fetchImpl=fetch){

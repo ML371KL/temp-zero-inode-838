@@ -187,8 +187,13 @@ export function fixSnapshotV3(calc,view){
     recovery_state:str(calc.recovery?.state),macro_shock_state:str(calc.macro_shock_state),
     mvrv_percentile:round(calc.record?.mvrv_percentile),mvrv_percentile_deep:round(calc.record?.mvrv_percentile_deep),
     floor_closes:Number.isInteger(view?.floor?.closes)?view.floor.closes:0,cheap:calc.valuation?.cheap===true,
+    // Какой ревизией движка посчитан фикс: разница баллов двух ревизий — правило, а не рынок (выпуск 2.17.0).
+    engine_revision:POLICY_V3_CANDIDATE.revision,
   };
 }
+// Снимки фиксов до выпуска 2.17.0 ревизии не называли — это ревизия 3 движка.
+const ENGINE_REVISION_BEFORE_2170=3;
+const sameRules=(a,b)=>(num(a?.engine_revision)??ENGINE_REVISION_BEFORE_2170)===(num(b?.engine_revision)??ENGINE_REVISION_BEFORE_2170);
 
 // Снимок фикса из записи движка (вид линии, поле inputs) — неполный: без баллов семей, которые
 // движок берёт готовыми. Отмечен partial.
@@ -306,7 +311,7 @@ export function liveInputsV3(calc,at,{integrity=null}={}){
   const snapshot=fixSnapshotV3(calc,null);
   if(!snapshot)return null;
   const cards=liveDetectorCardsV3(calc),integrityCard=liveIntegrityCardV3(integrity);
-  const{floor_closes,recovery_state,...rest}=snapshot;
+  const{floor_closes,recovery_state,engine_revision,...rest}=snapshot;
   return{
     at:str(at),...rest,bands:Object.fromEntries(Object.entries(snapshot.blocks).map(([k,v])=>[k,BAND(v)])),candidate:str(calc.candidate),
     recovery:{state:recovery_state,anchor:calc.recovery?.anchor===true,supports:num(calc.recovery?.supports)},
@@ -333,6 +338,8 @@ export function liveRegimeBirthV3({previousBirth=null,previousMeta=null,meta,met
   const t=now instanceof Date?now.getTime():typeof now==="string"?Date.parse(now):now;
   const carried=isObject(previousBirth)&&previousBirth.candidate===meta.candidate&&!(Date.parse(previousBirth.t)>t)?previousBirth:null;
   if(!changed)return carried;
+  // Первый фикс новой ревизии: баллы двух фиксов посчитаны разными правилами, и причиной названо правило.
+  if(prev.fix&&meta.fix&&!sameRules(prev.fix,meta.fix))return{t:iso(now),candidate:meta.candidate,from_candidate:prev.candidate,price:num(price),blocks:{},families:[],detectors:[],note:"rules"};
   const diff=fixDiffV3(prev.fix,meta.fix,metrics),blocks={};
   for(const key of Object.keys(meta.fix?.blocks||{})){
     const from=prev.fix?.blocks?.[key],to=meta.fix.blocks[key];

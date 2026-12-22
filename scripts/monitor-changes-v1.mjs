@@ -51,7 +51,7 @@ function regimeCause(birth,from,to){
   if(crossed.length)parts.push(crossed.map(([,text])=>text).join(", ")+(families.length?`: ${families.map(familyText).join(", ")}`:""));
   else if(families.length&&!detectors.length)parts.push(families.map(familyText).join(", "));
   if(detectors.length)parts.push(detectors.map(detectorText).join(", "));
-  if(!parts.length)parts.push(birth?.note==="coverage"?"изменилось покрытие данных":`режим «${REGIME[from]||from}» → «${REGIME[to]||to}»`);
+  if(!parts.length)parts.push(birth?.note==="coverage"?"изменилось покрытие данных":birth?.note==="rules"?"изменились правила — ревизия набора":`режим «${REGIME[from]||from}» → «${REGIME[to]||to}»`);
   return{text:parts.join("; "),families:crossed.length||!detectors.length?families:[],detectors};
 }
 

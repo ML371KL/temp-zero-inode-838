@@ -560,6 +560,55 @@ for(const [re,why] of [
     assert.ok(Math.abs(xd.families.reduce((a,f)=>a+f.contrib,0)-xd.score)<.01,"пункты трёх семей в сумме дают балл блока");
     const oldRev=structuredClone(exch);oldRev.decision.policy_hash="ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28";
     assert.deepEqual([V.blockRows(oldRev).find(r=>r.key==="demand").n,V.blockRows(oldRev).find(r=>r.key==="demand").muted],[4,[]],"решение прежней ревизии показано по её составу семей");
+    // 2.17.0. Прогноз, риск, события, качество, карточки без голоса, короткая таблица монитора.
+    if(weekday===0){
+      const O=await import("./outlook-v1.mjs"),FXB=JSON.parse(readFileSync(new URL("./outlook-fixture.json",import.meta.url),"utf8")),bookAt=Date.parse("2026-12-22T08:15:00Z");
+      const book=["29JAN27","26MAR27"].flatMap(e=>FXB[e].rows.flatMap(([k,p,c,po,co])=>[["P",p,po],["C",c,co]].filter(x=>x[1]!==null).map(([t,iv,oi])=>({instrument_name:`BTC-${e}-${k}-${t}`,mark_iv:iv,underlying_price:FXB[e].forward,open_interest:oi}))));
+      const expiries=O.buildImpliedV1(book,bookAt),trend={close:45000,ma_200d:68715,ma_20w:71067,ma_200w:68721},mkOut=(x={})=>O.buildOutlookV1({implied:{at:new Date(bookAt).toISOString(),expiries},price:44900,targetPct:45,trend,now:bookAt,...x});
+      const with_=(o,extra={})=>({...structuredClone(base),outlook:o,...extra}),P=x=>plain(String(x)),view=V.outlookView(with_(mkOut()));
+      assert.deepEqual([view.empty,view.ranges.map(r=>P(r.title)),view.ranges[0].in,view.levels.map(l=>`${l.side} ${l.usd}`),view.changes],[null,["до 29 января","до 26 марта"],mkOut().horizons[0].range68,["above 60000","above 55000","above 50000","below 40000","below 35000","below 30000"],false],"границы и уровни — из снимка, сверху вниз по цене");
+      assert.ok(view.ranges.every(r=>r.x.out[0]<r.x.in[0]&&r.x.in[0]<view.xNow&&view.xNow<r.x.in[1]&&r.x.in[1]<r.x.out[1]&&r.x.out[0]>=0&&r.x.out[1]<=100),"полосы вложены, цена внутри, шкала одна на оба срока");
+      assert.ok(Math.abs((view.ranges[1].x.out[0]-view.ranges[0].x.out[0])/(view.ranges[1].out[0]-view.ranges[0].out[0])-(view.ranges[0].x.in[1]-view.ranges[0].x.in[0])/(view.ranges[0].in[1]-view.ranges[0].in[0]))<1e-9);
+      assert.deepEqual([view.history.label,view.history.ratio,view.history.rows.map(r=>[r.after,r.median,r.up]),view.history.episodes.length],["ниже 200-недельной средней",.655,[[30,5,74],[90,34,71],[365,121,100]],5]);
+      for(const [state,n] of [["above",0],["mixed",0],["below_200d",0]]){const h=V.outlookView(with_({...mkOut(),history_state:state})).history;assert.deepEqual([h.episodes.length,h.ratio,h.rows.length],[n,null,3],`справка для состояния ${state}`);}
+      assert.equal(V.outlookView(with_({...mkOut(),history_state:null})).history,null,"тренд неизвестен — справки нет");
+      assert.equal(P(V.rangeLine(with_(mkOut()))),"Две трети исходов: до 29 января — 36–53, до 26 марта — 32–58 тыс. $");
+      // Нет опционов: блок пуст и называет причину, справка остаётся; прежний снимок без поля — блока нет вовсе.
+      const none=V.outlookView(with_(mkOut({implied:null})));
+      assert.deepEqual([none.empty,none.ranges.length,none.levels.length,none.history.rows.length],["Прогноза нет: нет книги опционов Deribit. Решение от него не зависит.",0,0,3]);
+      assert.match(V.outlookView(with_(mkOut({now:bookAt+4*HOUR}))).empty,/старше трёх часов/);
+      assert.deepEqual([V.outlookView(base),V.rangeLine(base),V.riskLines(base),V.eventsView(base,now)],[null,null,[],{main:[],rest:[]}],"снимок прежней формы");
+      // Риск — на доле решения этого же снимка: разошлись — строки нет.
+      assert.deepEqual(V.riskLines(with_(mkOut())).map(P),["обычный месяц: ±8 % лимита","BTC по 36 тыс. $: −9 %","BTC по 30 тыс. $: −15 %"]);
+      assert.deepEqual([V.riskLines(with_(mkOut({targetPct:40}))),V.riskLines(with_(mkOut({targetPct:null})))],[[],[]]);
+      // Изменение за сутки и неделю — когда в следе есть точки.
+      const was={t:new Date(bookAt-24*HOUR).toISOString(),e:Object.fromEntries(expiries.map(x=>[x.expiry,[x.from,x.step,...x.above.map(v=>Math.max(0,v-20))]]))},moved=V.outlookView(with_(mkOut({previousTrail:[was]})));
+      assert.deepEqual([moved.changes,moved.levels[2].cells[0].day,moved.levels[2].cells[0].week],[true,2,null]);
+      // События: пять на виду, прошедшее снято, дата без часа — до конца суток.
+      const ev=(h,extra={})=>({key:"k",title:"событие",at:new Date(now+h*HOUR).toISOString(),url:"https://x.y",...extra}),evs=V.eventsView({...base,events:[ev(-1),ev(-2,{date_only:true}),ev(1,{oi_btc:200553}),ev(2),ev(3),ev(4),ev(5),{title:1}]},now);
+      assert.deepEqual([evs.main.length,evs.rest.length,P(evs.main[1].title)],[5,1,"событие, 201 тыс. BTC"]);assert.match(evs.main[0].when,/^[0-9]{2}\.[0-9]{2}$/,"дата без часа — без времени");
+      // Качество: причина словами и только при сниженном.
+      const q=(status,reasons)=>V.qualityLine({decision:{quality:{status}},quality_reasons:reasons});
+      assert.deepEqual([q("degraded",[{code:"a",text:"раз"},{code:"b",text:"два"}]),q("good",[{code:"a",text:"раз"}]),q("degraded",[]),q("degraded",null)],["Качество данных сниженное: раз; два",null,null,null]);
+      assert.equal(V.dataNotes({...base,decision:{...base.decision,quality:{status:"degraded"}},quality_reasons:[{code:"a",text:"раз"}]})[0],"Качество данных сниженное: раз","причина стоит первой строкой контура данных");
+      // Карточки: без голоса — отдельно, ни одна не потеряна.
+      for(const id of Object.keys(snap.blocks)){const g=V.cardGroups(snap,id),all=snap.metrics.filter(m=>m.block===id);assert.ok(g.main.every(m=>m.vote)&&g.rest.every(m=>!m.vote)&&g.main.length+g.rest.length===all.length&&g.main.length>0,`блок ${id}`);}
+      // Монитор: на виду — бой, три средние, постоянная доля, BTC; остальное — под раскрытием, без потерь и повторов.
+      const m=V.monitorModel(snap),ids=g=>g.flatMap(x=>x.rows).map(r=>r.id);
+      assert.deepEqual(m.main.map(r=>r.id),["policy_v1","trend_ma3","timing_null","buy_and_hold"]);
+      assert.deepEqual([...m.main.map(r=>r.id),...ids(m.rest)].sort(),ids(m.groups).sort());
+      const noNull=V.monitorModel({...snap,monitoring:{...snap.monitoring,timing_null:null}});assert.deepEqual(noNull.main.map(r=>r.id),["policy_v1","trend_ma3","fixed_50","buy_and_hold"],"честного нуля нет — постоянные 50 %");
+      // Порог пола сползает: срок снятия при цене на месте — из снимка.
+      const cap=mk3({now,mvrv:2,deep:9,strategic:"defensive",capActive:true,capClear:1}),exit=(x)=>{const s=structuredClone(cap);s.valuation_levels.floor_exit=x;return P(V.triggersOf(s,now)[0].text);},fixAt2=new Date(now+6*DAY).toISOString();
+      assert.match(exit({price_usd:44900,drift_week_pct:-2.2,first_clear_fix:fixAt2,exit_fix:fixAt2}),new RegExp(`\\(уже 1 из 3\\)\\. Порог сползает на 2,2 % в неделю: если цена останется на 44,9 тыс\\. \\$, пол снимется на фиксе ${dmtL(fixAt2).replace(".","\\.")}$`));
+      assert.match(exit({price_usd:30000,drift_week_pct:-2.2,first_clear_fix:null,exit_fix:null}),/пол простоит дольше двух месяцев$/);
+      assert.doesNotMatch(exit(undefined),/сползает/,"снимок без срока — прежний текст");
+      // Мусор в новых полях страницу не роняет.
+      for(const junk of [1,"x",[],{horizons:[null,{range68:[1],range90:[]}],reason:{}},{horizons:[{expiry:5,range68:[1,2],range90:[1,2],levels:[null]}],history_state:"toString"}]){const s={...structuredClone(base),outlook:junk,events:[null,{at:5}],quality_reasons:[null,{text:5}]};for(const f of ["outlookView","rangeLine","riskLines","qualityLine","dataNotes"])assert.doesNotThrow(()=>V[f](s),`VIEW.${f} упала на мусоре`);assert.doesNotThrow(()=>V.eventsView(s,now));}
+    }
+    // Кандидат родился на первом фиксе новой ревизии: причина — правила, а не баллы.
+    const ruled=structuredClone(base);ruled.regime_meta.strategic.pending={candidate:"unconfirmed_positive",fixes:1,need:2};ruled.regime_birth={strategic:{t:new Date(now-3*HOUR).toISOString(),candidate:"unconfirmed_positive",from_candidate:"transition",blocks:{},families:[],detectors:[],note:"rules"}};
+    assert.match(plain(V.holdOf(ruled)[0]),/, причина: изменились правила — ревизия набора · вступит/);
     const deepTrend=mk3({now,scores:{trend_regime:-2},own:{trend:-1},events:[[900,"deteriorating",20],[17*24,"transition",45]]});
     assert.deepEqual(V.ruleScore(deepTrend,deepTrend.metrics.find(m=>m.id==="trend_regime")),{score:-1,why:"ниже 200-недельной средней — тоже −1"});
     // Округление не переносит перцентиль через порог: 10,3 не печатается «10-м».
@@ -683,7 +732,7 @@ for(const [re,why] of [
 
     // 3.6. Справка, статус и слой правил ИИ-разбора говорят правилами набора v3.
     const parts=Object.fromEntries(V.methodParts(base).map(([k,x])=>[k,plain(x)]));
-    assert.deepEqual(Object.keys(parts),["Полосы блоков","Баллы правила","Гейт оценки","Смена режима","Полы","Детекторы"]);
+    assert.deepEqual(Object.keys(parts),["Полосы блоков","Баллы правила","Гейт оценки","Смена режима","Полы","Детекторы","Куда может пойти цена","Риск в процентах лимита"]);
     // Сроки на первом экране — по часам устройства; если они не московские, справка называет час фикса и по ним.
     const ownHour=fixAt.slice(-5);
     assert.ok(parts["Смена режима"].includes(ownHour==="09:00"?"(09:00 МСК)":`(09:00 МСК, по часам устройства — ${ownHour})`),"час фикса в справке сходится со сроками первого экрана");

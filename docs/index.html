@@ -84,7 +84,7 @@ header{display:flex;gap:14px 24px;align-items:baseline;flex-wrap:wrap;padding-bo
 /* Удержание стоит под самим заголовком: вердикт и то, что насчитано по свежим данным, читаются вместе. */
 .held{font:12.5px/1.45 var(--sans);color:var(--soft)}.held div{margin-top:4px}
 /* Пауза по возрасту гасит всё, что из старого снимка читалось бы как действующее. */
-.hero.aged .verdict{color:var(--soft)}body.aged .hero-grid,body.aged #blocks,body.aged #detectors{opacity:.5}
+.hero.aged .verdict{color:var(--soft)}body.aged .hero-grid,body.aged #outlook,body.aged #blocks,body.aged #detectors{opacity:.5}
 .override{display:none;background:var(--bad);color:var(--on-brand);padding:8px 24px;font:12px var(--mono);letter-spacing:.3px}.override.show{display:block}
 /* ПОЛОСА РЕШЕНИЯ. Цвет кромки и числа — по цели, а не по названию режима: при поле восстановления цель 80 %
    стояла красным под «защитным» вердиктом. */
@@ -97,7 +97,7 @@ header{display:flex;gap:14px 24px;align-items:baseline;flex-wrap:wrap;padding-bo
 .warnline{font:13px/1.45 var(--sans);color:var(--soft)}
 /* Триггеры — общей сеткой: стрелка, цель, условие. */
 .tg{display:grid;grid-template-columns:10px 46px 1fr;gap:7px;font:12.5px/1.42 var(--sans);color:var(--soft)}.tg b{font-family:var(--mono);color:var(--ink);text-align:right;white-space:nowrap}.up{color:var(--good)}.dn{color:var(--bad)}
-.strategy .ctx{font:11px/1.5 var(--mono);color:var(--soft)}.strategy .foot{grid-column:1/-1;border-top:1px dotted var(--line);padding:6px 16px;font:11px var(--mono);color:var(--soft)}.strategy .foot b{color:var(--ink);font-weight:600}
+.strategy .ctx{font:11px/1.5 var(--mono);color:var(--soft)}.foots{border-bottom:1px solid var(--line)}.foots:empty{display:none}.foot{padding:6px 16px;font:11px var(--mono);color:var(--soft)}.foot+.foot{border-top:1px dotted var(--line)}.foot b{color:var(--ink);font-weight:600}
 .hero-grid{display:grid;grid-template-columns:1.15fr .85fr}
 /* Элементы grid по умолчанию имеют min-width:auto, поэтому колонка не может стать уже min-content
    своего содержимого и на узком экране раздувает блок за вьюпорт. */
@@ -114,6 +114,17 @@ header{display:flex;gap:14px 24px;align-items:baseline;flex-wrap:wrap;padding-bo
 .stats{display:flex;flex-wrap:wrap;gap:12px 22px;margin-top:16px}.stat b{display:block;font:21px var(--mono)}.stat span{font-size:10px;text-transform:uppercase;letter-spacing:.7px;color:var(--soft)}
 .dw{font-size:12px;line-height:1.4;color:var(--warn);margin-top:8px}
 .ai{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding:10px 22px;background:var(--brand-soft)}.ai input,.ai select{font:12px var(--mono);padding:7px 8px;border:1px solid var(--line);border-radius:3px;background:var(--card)}.ai input.key{min-width:200px;flex:1;max-width:370px}.ai small{color:var(--soft)}.ai .remember{display:flex;gap:6px;align-items:center;font:12px var(--sans);color:var(--soft);white-space:nowrap;cursor:pointer;user-select:none}.ai .remember input{accent-color:var(--btc)}#aiOut{padding:14px 22px 18px;border-top:1px dashed var(--line);max-width:980px;font-size:14px;line-height:1.6}#aiOut[hidden]{display:none}#aiOut p{margin:8px 0}#aiOut h3{font:600 16.5px var(--serif);margin:16px 0 6px;text-transform:none;letter-spacing:0;color:var(--ink)}#aiOut h4{font:600 14px var(--sans);margin:12px 0 5px}#aiOut ul{margin:8px 0 8px 22px}#aiOut li{margin:4px 0}#aiOut code{font:12.5px var(--mono);background:var(--neutral-bg);padding:1px 4px;border-radius:3px}
+/* КУДА МОЖЕТ ПОЙТИ ЦЕНА: границы исходов одной шкалой, вероятности уровней, справка «что бывало». */
+.outlook{display:grid;grid-template-columns:minmax(300px,1.15fr) minmax(270px,1fr) minmax(270px,1fr);border-bottom:1px solid var(--line)}.outlook>div{padding:12px 16px;min-width:0}.outlook>div+div{border-left:1px solid var(--line)}.outlook .empty{grid-column:1/-1;color:var(--soft);font-size:13.5px}.outlook .empty b{color:var(--ink)}
+.rng{margin-top:9px;font-size:12.5px}.rng .cap{display:flex;justify-content:space-between;gap:10px;color:var(--soft)}.rng .cap b{color:var(--ink);font-weight:600}.rng .bar{position:relative;height:14px;margin:5px 0 3px}.rng .bar i{position:absolute;top:0;bottom:0;border-radius:4px;background:var(--brand);opacity:.24}.rng .bar i.in{top:0;bottom:0;opacity:.62}.rng .bar u{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}
+.rng .ends{position:relative;height:15px;font:11px var(--mono)}.rng .ends span{position:absolute;transform:translateX(-50%);white-space:nowrap;color:var(--soft)}.rng .ends span.in{color:var(--ink);font-weight:600}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:9px;font-size:11.5px;color:var(--soft)}.key i{display:inline-block;width:14px;height:9px;border-radius:3px;background:var(--brand);opacity:.62;margin-right:5px}.key i.out{opacity:.24}.key i.now{width:2px;height:12px;border-radius:0;background:var(--ink);opacity:1;vertical-align:-2px}
+.outlook table{margin-top:7px;font:12px var(--mono)}.outlook th,.outlook td{border:0;border-bottom:1px dotted var(--line);padding:3px 6px 3px 0;background:none;font-weight:400}.outlook th{color:var(--soft);font-size:11px}.outlook td.num,.outlook th.num{padding-right:0;padding-left:8px}.outlook td b{font-size:13px}.outlook td small{display:inline-block;min-width:76px;color:var(--soft)}.outlook .now td{padding-top:5px;color:var(--soft)}
+.strategy .sub.phone{display:none}.outlook details{margin-top:7px;font-size:12px}.outlook summary{cursor:pointer;color:var(--soft)}
+.ahead{padding:8px 16px;border-bottom:1px solid var(--line);font-size:12.5px;line-height:1.6;color:var(--soft)}.ahead b{font-family:var(--mono);font-weight:600;color:var(--ink)}.ahead a{text-decoration-color:var(--line)}.ahead .ev{margin-right:14px}.ahead details{display:inline}.ahead summary{display:inline;cursor:pointer}
+/* Карточки без голоса — под одной раскрывающейся строкой в каждом блоке. */
+.more{margin-top:12px}.more>summary{cursor:pointer;font:12px var(--mono);color:var(--soft);padding:7px 10px;border:1px dashed var(--line);border-radius:5px}.more[open]>summary{margin-bottom:12px}.more>summary span{font-family:var(--sans)}
+#monitoring details{margin-top:10px}#monitoring summary{cursor:pointer;color:var(--soft)}
 section.block{margin-top:30px}.block-head{display:flex;align-items:baseline;gap:12px;border-bottom:1.5px solid var(--ink);padding-bottom:6px;margin-bottom:13px}.block-head h2{font:700 19px var(--serif)}.block-head .sub{font:11px var(--mono);color:var(--soft)}.block-score{margin-left:auto;font:11px var(--mono);padding:3px 9px;border-radius:10px;border:1px solid var(--line);background:var(--neutral-bg)}
 /* min(…,100%) вместо фиксированного минимума: иначе колонка шире экрана растягивает документ
    (карточки детекторов с минимумом 330px давали горизонтальный скролл на 320-пиксельных экранах). */
@@ -126,7 +137,8 @@ table{border-collapse:collapse;width:100%;font:11px var(--mono);margin-top:10px}
 .log{margin-top:0}.log td{white-space:nowrap}.log th:last-child,.log td:last-child{width:99%;min-width:220px;white-space:normal}.log td:last-child{font:12.5px var(--sans)}#monitoring{max-width:none}#monitoring p{max-width:1050px}#monitoring td:first-child{min-width:220px}
 .sources{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:8px}.source{border:1px solid var(--line);border-radius:4px;padding:9px 10px}.source b{font:12px var(--mono)}.source p{font-size:11px;color:var(--soft);margin-top:3px}
 footer{margin-top:34px;border-top:2px solid var(--ink);padding-top:12px;color:var(--soft);font-size:12px;max-width:1050px}
-@media(max-width:800px){.hero-grid{grid-template-columns:1fr}.hero-grid>*{padding:14px}.why{border-right:0;border-bottom:1px solid var(--line)}.verdict{font-size:19px}.vbox{padding:12px 14px}.station{font-size:20px}.headmeta{margin-left:0;width:100%;justify-content:space-between}.wrap{padding:14px 12px 50px}.ai{padding:10px 14px}#aiOut{padding:12px 14px 16px}.strategy{grid-template-columns:1fr}.strategy .dial,.strategy .act{border-right:0;border-bottom:1px solid var(--line)}.log thead{display:none}.log tr{display:grid;grid-template-columns:repeat(3,auto) 1fr;gap:3px 12px;padding:7px 0;border-bottom:1px solid var(--line)}.log td{border:0;padding:0}.log td:last-child{grid-column:1/-1;width:auto;min-width:0}}
+@media(max-width:1080px){.outlook{grid-template-columns:1fr 1fr}.outlook .hist{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:800px){.strategy .sub.phone{display:block}.outlook{grid-template-columns:1fr}.outlook>div+div{border-left:0;border-top:1px solid var(--line)}.ahead .ev{display:block;margin:0}.hero-grid{grid-template-columns:1fr}.hero-grid>*{padding:14px}.why{border-right:0;border-bottom:1px solid var(--line)}.verdict{font-size:19px}.vbox{padding:12px 14px}.station{font-size:20px}.headmeta{margin-left:0;width:100%;justify-content:space-between}.wrap{padding:14px 12px 50px}.ai{padding:10px 14px}#aiOut{padding:12px 14px 16px}.strategy{grid-template-columns:1fr}.strategy .dial,.strategy .act{border-right:0;border-bottom:1px solid var(--line)}.log thead{display:none}.log tr{display:grid;grid-template-columns:repeat(3,auto) 1fr;gap:3px 12px;padding:7px 0;border-bottom:1px solid var(--line)}.log td{border:0;padding:0}.log td:last-child{grid-column:1/-1;width:auto;min-width:0}}
 @media(prefers-reduced-motion:reduce){.trk u{transition:none}}
 
 /* ── ХРОМ NEXUS: общий с хабом слой поверх станционной вёрстки ───────────── */
@@ -174,6 +186,9 @@ html[data-theme="dark"] .btn{border-color:var(--line)}
   <div class="override" id="override"></div>
   <div class="hero-top"><div class="vbox"><div class="verdict" id="verdict">ЗАГРУЗКА…</div><div class="held" id="held"></div></div></div>
   <div class="strategy" id="strategy"></div>
+  <div class="outlook" id="outlook"></div>
+  <div class="ahead" id="ahead" hidden></div>
+  <div class="foots" id="foots"></div>
   <div class="hero-grid">
     <div class="why"><h3>Среднесрочный режим · полосы блоков</h3><div id="why"></div></div>
     <div><h3>Краткосрочная структура · входы гейта</h3><div id="tact"></div>
@@ -207,6 +222,7 @@ import { EXECUTION_POLICY_V1 } from "./execution-policy-v1.mjs";
 import { POLICY_SUITE_V3 } from "./policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE } from "./policy-v3-candidate.mjs";
 import { evaluateActionGateV1 } from "./action-gate-v1.mjs";
+import { OUTLOOK_REFERENCE_V1 } from "./outlook-reference-v1.mjs";
 /* VIEW:START — чистые функции «снимок → что показать»: без DOM, время приходит параметром.
    static-audit исполняет этот блок в Node. Новые поля снимка необязательны: у каждого есть запасной путь. */
 const fin=Number.isFinite,arr=x=>Array.isArray(x)?x:[],objs=x=>arr(x).filter(o=>o&&typeof o==="object"),NB=String.fromCharCode(160),WJ=String.fromCharCode(0x2060),OV=POLICY_V1.allocation_overlays,RB=MODEL_POLICY_V1.regime_bands,HY=MODEL_POLICY_V1.hysteresis;
@@ -224,7 +240,7 @@ const num=(v,d=0)=>fin(v)?Number(v.toFixed(d)).toFixed(d).replace("-","−").rep
 const sgn=(v,d=0)=>(fin(v)&&Number(v.toFixed(d))>0?"+":"")+num(v,d);
 const sc=v=>sgn(v,Number.isInteger(v)?0:1);
 const pc=(v,d=0)=>num(v,d)+NB+"%";
-const kusd=p=>`≈${NB}${num(p/1e3)}${NB}тыс.${NB}$`;
+const kusd=p=>`≈${NB}${num(p/1e3)}${NB}тыс.${NB}$`,kusd1=p=>`${num(p/1e3,1)}${NB}тыс.${NB}$`;
 const plural=(n,a,b,c)=>{const m=Math.abs(n)%100,k=m%10;return m>10&&m<20?c:k===1?a:k>1&&k<5?b:c};
 // Дефис в «10-го» и «5-й» окружён соединителем слов (U+2060): иначе браузер рвёт строку прямо на нём.
 const glue=s=>String(s).replace(/([0-9])-(й|го)/g,`$1${WJ}-${WJ}$2`);
@@ -490,6 +506,12 @@ function capExitText(S,F,price){
   // Закрытие уже выше порога: если так и останется, ближайшие фиксы — без «дёшево»; называется последний.
   const L=liveIn(S),px=rulePx(S,"capitulation_floor"),above=fin(px)&&fin(L?.closed_close)&&L.closed_close>px;
   const lastAt=FX.at?dmt(Date.parse(FX.at)+(left-1)*864e5):null;
+  // Порог сползает вместе со средней ценой покупки: срок снятия при цене на месте считает сборщик (выпуск 2.17.0).
+  const X=S.valuation_levels?.floor_exit;
+  if(X&&typeof X==="object"&&fin(X.price_usd)&&fin(X.drift_week_pct)){
+    const slide=`порог ${X.drift_week_pct<0?"сползает":"растёт"} на ${num(Math.abs(X.drift_week_pct),1)}${NB}% в неделю`,when=fin(Date.parse(X.exit_fix))?`пол снимется на фиксе ${dmt(X.exit_fix)}`:"пол простоит дольше двух месяцев";
+    return`${head}${c.clear_fixes?` (уже ${c.clear_fixes} из ${c.need})`:""}. ${slide[0].toUpperCase()+slide.slice(1)}: если цена останется на ${kusd1(X.price_usd)}, ${when}`;
+  }
   if(above)return`${head}: закрытие ${dmU(Date.parse(L.closed_day+"T00:00:00Z"))} выше — осталось ${left}${NB}${plural(left,"фикс","фикса","фиксов")}${lastAt?`, если так и останется — снимется на фиксе ${lastAt}`:""}`;
   return`${head}${c.clear_fixes?` (уже ${c.clear_fixes} из ${c.need})`:""} (сейчас ${mvTxt(F)})`;
 }
@@ -572,10 +594,49 @@ function tactRows(S){
 // КОНТУР ДАННЫХ: предупреждения о данных и запоздавшие голосующие входы; нехватку обязательных называет пауза.
 const dataMissing=S=>{const m=S.scores?.critical_missing||{};return[...arr(m.strategic),...arr(m.tactical)].map(g=>String(g).split(" | ").map(id=>met(S,id.trim()).name||id.trim()).join(" или ")).join("; ")};
 function dataNotes(S){
-  const out=arr(S.data_warnings).filter(x=>x&&x.text).map(x=>x.text),late=objs(S.metrics).filter(m=>m.vote&&m.stale).map(m=>m.name);
+  const q=qualityLine(S),out=[...(q?[q]:[]),...arr(S.data_warnings).filter(x=>x&&x.text).map(x=>x.text)],late=objs(S.metrics).filter(m=>m.vote&&m.stale).map(m=>m.name);
   if(late.length)out.push(`Цель посчитана на запоздавших данных: ${late.join(", ")}`);
   return out;
 }
+// Почему качество данных сниженное — словами (quality_reasons сборщика).
+function qualityLine(S){const r=objs(S.quality_reasons).map(x=>x.text).filter(x=>typeof x==="string"&&x);return S.decision?.quality?.status==="degraded"&&r.length?`Качество данных сниженное: ${r.join("; ")}`:null}
+
+// КУДА МОЖЕТ ПОЙТИ ЦЕНА (выпуск 2.17.0). Всё посчитал сборщик (outlook), справка «что бывало» — неизменяемый файл с датой
+// расчёта. Страница расставляет это по местам: границы исходов, вероятности уровней, прошлые случаи. На решение не влияет.
+const OUT_WHY={no_options:"нет книги опционов Deribit",options_stale:"книга опционов Deribit старше трёх часов",no_price:"нет цены BTC",no_expiry:"нет подходящей экспирации с заметным открытым интересом",failed:"расчёт не выполнен"};
+const MON_G=["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
+const dayWord=iso=>{const d=new Date(iso+"T00:00:00Z");return fin(d.getTime())?`${d.getUTCDate()}${NB}${MON_G[d.getUTCMonth()]}`:"—"};
+const outOf=S=>S?.outlook&&typeof S.outlook==="object"?S.outlook:null;
+function outlookView(S){
+  const o=outOf(S);if(!o)return null;
+  const hz=objs(o.horizons).filter(h=>[h.range68,h.range90].every(r=>Array.isArray(r)&&r.length===2&&r.every(fin))&&typeof h.expiry==="string"),price=fin(o.price)?o.price:null;
+  // Шкала одна на оба срока: от нижней из границ до верхней, с полем в 4 % по краям.
+  const all=[...hz.flatMap(h=>h.range90),...(price?[price]:[])],lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo)*.04,x=v=>(v-lo+pad)/(hi-lo+2*pad)*100;
+  const ranges=hz.map(h=>({expiry:h.expiry,title:`до ${dayWord(h.expiry)}`,days:h.days,iv:h.iv_pct,oi:h.oi_btc,in:h.range68,out:h.range90,x:{in:h.range68.map(x),out:h.range90.map(x)}}));
+  const usds=[...new Set(hz.flatMap(h=>objs(h.levels).map(l=>`${l.side}|${l.usd}`)))].map(k=>{const[side,usd]=k.split("|");return{side,usd:Number(usd)}}).filter(l=>fin(l.usd)).sort((a,b)=>b.usd-a.usd);
+  const levels=usds.map(l=>({...l,cells:hz.map(h=>{const c=objs(h.levels).find(y=>y.usd===l.usd&&y.side===l.side);return c&&fin(c.p)?{p:c.p,day:fin(c.day)?c.day:null,week:fin(c.week)?c.week:null}:null})}));
+  const R=OUTLOOK_REFERENCE_V1,st=Object.hasOwn(R.states,o.history_state)?R.states[o.history_state]:null;
+  const history=st?{label:st.label,days:st.days,ratio:o.history_state==="below_200w"&&fin(o.price_to_200w)?o.price_to_200w:null,rows:R.horizons_days.map((d,i)=>({after:d,median:st.outcomes[i].median,up:st.outcomes[i].up})),episodes:o.history_state==="below_200w"?R.below_200w_episodes:[],computed:R.computed_at,since:R.since.slice(0,4)}:null;
+  return{empty:ranges.length?null:`Прогноза нет: ${OUT_WHY[o.reason]||"нет данных"}. Решение от него не зависит.`,at:o.observed_at,price,xNow:price?x(price):null,ranges,levels,history,changes:levels.some(l=>l.cells.some(c=>c&&(c.day!==null||c.week!==null)))};
+}
+// Границы двух третей одной строкой: на телефоне блок прогноза ниже первого экрана, а строка стоит под целью.
+const rangeLine=S=>{const v=outlookView(S);return v?.ranges.length?`Две трети исходов: ${v.ranges.map(r=>`${r.title} — ${num(r.in[0]/1e3)}–${num(r.in[1]/1e3)}`).join(", ")} тыс.${NB}$`:null};
+// РИСК В ДЕНЬГАХ — в процентах лимита B, на доле решения.
+function riskLines(S){
+  const r=outOf(S)?.risk,t=S.decision?.target_pct;if(!r||typeof r!=="object"||!fin(t)||r.target_pct!==t||!(t>0))return[];
+  const near=objs(r.losses)[0],out=[`обычный месяц: ±${num(r.month_move_pct)}${NB}% лимита`];
+  if(near)for(const [usd,p] of [[near.low68_usd,near.low68_pct],[near.low90_usd,near.low90_pct]])if(fin(usd)&&fin(p))out.push(`BTC по ${num(usd/1e3)}${NB}тыс.${NB}$: ${num(p)}${NB}%`);
+  return out;
+}
+// СТРОКА СОБЫТИЙ: ближайшие пять на виду, остальные — под раскрытием. Дата без часа — сутки UTC.
+const EV_N=5;
+function eventsView(S,now){
+  const all=objs(S.events).filter(e=>typeof e.title==="string"&&fin(Date.parse(e.at))&&Date.parse(e.at)+(e.date_only?864e5:0)>now).map(e=>({when:e.date_only?dmU(e.at):dmt(e.at),title:e.title+(fin(e.oi_btc)?`, ${num(e.oi_btc/1e3)}${NB}тыс.${NB}BTC`:""),url:e.url}));
+  return{main:all.slice(0,EV_N),rest:all.slice(EV_N)};
+}
+// КАРТОЧКИ БЛОКА: с голосом — на виду, без голоса — под одной строкой.
+const cardGroups=(S,id)=>{const m=objs(S.metrics).filter(x=>x.block===id);return{main:m.filter(x=>x.vote),rest:m.filter(x=>!x.vote)}};
+
 // Источник, потерявший резерв (живых ног меньше двух), — жёлтый, даже если данные пришли.
 const SRC_STATES=["ok","partial","stale","fail","mock"];
 const srcState=s=>{const k=SRC_STATES.includes(s?.state)?s.state:"fail",legs=arr(s?.legs);return k==="ok"&&legs.length&&legs.filter(l=>l?.state==="ok").length<2?"partial":k};
@@ -590,6 +651,7 @@ function birthText(b){
   if(blk.length)out.push(blk.join(", ")+(fam.length?` (${fam.join("; ")})`:""));else if(fam.length)out.push(fam.join("; "));
   for(const d of arr(b.detectors))if(d&&d.id)out.push(`детектор «${DETN[d.id]||d.id}»: ${DSTATE[d.from]||d.from} → ${DSTATE[d.to]||d.to}`);
   if(b.note==="coverage")out.push("изменилось покрытие данных");
+  if(b.note==="rules")out.push("изменились правила — ревизия набора");
   return out.join("; ");
 }
 // Среднесрок набора v3 решается на фиксе. Под вердиктом — повышение, ждущее второго фикса подряд (со сроком из
@@ -670,11 +732,14 @@ function monitorModel(S){
     return{id,kind:meta[id]?.kind||KIND0[id]||"benchmark",label:label(id)+(late?` · с ${dm(st)}`:""),p,sharpe:fin(p.sharpe_excess)?num(p.sharpe_excess,1)+seOwn(c?.closed_days):"—",gap:c?(fin(c.net_return_gap_pp)&&!(c.days<1)?{pp:c.net_return_gap_pp,days:c.days}:null):id!=="policy_v1"&&pol&&st&&!late&&fin(p.net_return_pct)&&fin(pol.net_return_pct)?{pp:p.net_return_pct-pol.net_return_pct,days:null}:null}});
   const n=nullWindow(S),zero=n?{id:"timing_null",kind:"benchmark",label:"постоянная средняя доля политики"+(windowLabel(S,n)&&" · "+windowLabel(S,n)),p:{current_target_pct:n.share_pct,net_return_pct:n.null_net_return_pct},gap:fin(n.policy_net_return_pct)?{pp:n.null_net_return_pct-n.policy_net_return_pct,days:null}:null}:null;
   const groups=[...Object.keys(KIND),"other"].map(k=>({kind:k,title:KIND[k]||"Прочее",rows:[...(k==="benchmark"&&zero?[zero]:[]),...rows.filter(r=>k==="other"?!KIND[r.kind]:r.kind===k)]})).filter(g=>g.rows.length);
+  // На виду — боевая линия, три средние, постоянная доля и BTC; остальные линии — под раскрытием (выпуск 2.17.0).
+  const pick=[["policy_v1"],["trend_ma3"],["timing_null","fixed_50"],["buy_and_hold"]].map(ids=>groups.flatMap(g=>g.rows).find(r=>ids.includes(r.id)&&(r.id!=="fixed_50"||!zero))).filter(Boolean),shown=new Set(pick.map(r=>r.id));
+  const rest=groups.map(g=>({...g,rows:g.rows.filter(r=>!shown.has(r.id))})).filter(g=>g.rows.length);
   // Числа против заранее объявленных порогов расследования — вместо сырого кода статуса.
   const R=MODEL_POLICY_V1.forward_monitoring,simple=R.simple_benchmarks.map(k=>P[k]?.sharpe_excess).filter(fin),pn=mon.health?.performance_numbers,ti=pn?.thresholds?.investigation;
   const inv=pn&&ti&&fin(pn.net_return_gap_vs_fixed_50_pct_points)&&fin(pn.sharpe_gap_vs_best_simple_benchmark)?{ret:pn.net_return_gap_vs_fixed_50_pct_points,retLimit:ti.net_return_gap_vs_fixed_50_pct_points,sharpe:pn.sharpe_gap_vs_best_simple_benchmark,sharpeLimit:ti.sharpe_gap_vs_best_simple_benchmark,fromDay:ti.min_days}:pol&&P.fixed_50&&simple.length&&fin(pol.sharpe_excess)?{ret:P.fixed_50.net_return_pct-pol.net_return_pct,retLimit:R.investigation_rules.net_return_gap_vs_fixed_50_pct_points,sharpe:Math.max(...simple)-pol.sharpe_excess,sharpeLimit:R.investigation_rules.sharpe_gap_vs_best_simple_benchmark,fromDay:R.review_days[1]}:null;
   const rev=arr(mon.revision_alerts),rt=rev.map(x=>Date.parse(x?.detected_at)).filter(fin);
-  return{days:mon.days_elapsed,from:mon.started_at,changes:mon.target_changes,groups,inv,se,
+  return{days:mon.days_elapsed,from:mon.started_at,changes:mon.target_changes,groups,main:pick,rest,inv,se,
     decomp:n&&fin(n.level_pp)&&fin(n.timing_pp)?`Отставание от BTC ${num(n.hodl_net_return_pct-n.policy_net_return_pct,1)} п.п.: уровень доли ${sgn(n.level_pp,1)} · тайминг ${sgn(n.timing_pp,1)}${fin(n.costs_pp)?` · издержки ${sgn(n.costs_pp,1)}`:""}${fin(n.capture_ratio)?` · захват роста BTC ${pc(n.capture_ratio*100)}`:""}`:null,
     status:`контроль — ${OPS[mon.health?.operational_status]||"неизвестно"}, оценка — ${PERF[mon.health?.performance_status]||"идёт сбор"}`,
     // Буфер пересмотров обрезан сотней записей: печатается его охват, а не длина как число событий.
@@ -731,6 +796,8 @@ function methodParts(S){
     ["Смена режима",`Среднесрочный режим, полы и цель решаются раз в сутки, на фиксе: первый снимок не раньше ${p2(h)}:00 UTC (${msk} МСК${local}). Ухудшение принимается на этом фиксе, улучшение — на втором фиксе подряд с тем же кандидатом; пропущенные сутки обнуляют счёт фиксов. Между фиксами режим и цель не меняются; аварийный режим — на любом снимке: при депеге стейблкоина — сразу, при разбросе цен площадок — вторым снимком подряд. Краткосрочный режим считается на каждом снимке: ухудшение — двумя снимками подряд${tact?` (сейчас между снимками ≈ ${tact} мин)`:""}, улучшение — после ${HY.risk_on_hold_hours} ч без встречного снимка.`],
     ["Полы",`Пол восстановления ${FL.join(" / ")}${NB}% — по одному, двум и трём фиксам подряд с подтверждённым детектором «восстановление»: MVRV ниже ${REC}-го перцентиля и два неотрицательных балла из трёх (тренд, ETF, биржевое предложение). Не действует при макрошоке; снимается на фиксе, где детектор не подтверждён. Пол капитуляции ${pc(CAP)}: MVRV не выше ${CH}-го перцентиля; снимается на третьем фиксе подряд без «дёшево», пропущенные сутки начинают счёт заново. «Дёшево» в обоих полах — только при согласии двух окон MVRV: четырёх лет и всей истории. Потолка у цели нет.`],
     ["Детекторы","Макрошок не даёт режиму быть лучше «ухудшается» и запрещает пол восстановления; восстановление поднимает «защитный» и «ухудшается» до «переходного» и включает пол; нарушение целостности рынка включает аварийный режим (разброс цен площадок — вторым снимком подряд). Слом спроса, плечо и сквиз задают краткосрочный вердикт. «Дистрибуция» — справочный детектор: на режим и цель не влияет."]);
+  out.push(["Куда может пойти цена",`Границы и вероятности — из цен опционов Deribit: по улыбке подразумеваемой волатильности для двух экспираций, ближайших к 30 и 90 дням. «Что бывало» — все дни с ${OUTLOOK_REFERENCE_V1.since.slice(0,4)} года с тем же положением цены к средним; расчёт ${ruDate(OUTLOOK_REFERENCE_V1.computed_at)}. Решение о доле этот блок не читает.`],
+    ["Риск в процентах лимита","Обычный месяц — доля × подразумеваемая волатильность ближней экспирации за месяц. Потери — если BTC придёт на нижнюю границу двух третей и девяти из десяти исходов."]);
   return out;
 }
 
@@ -778,7 +845,7 @@ async function pullSnapshot(st,fetchImpl,now){
     return{snap,etag:r.headers?.get?.("etag")||null,okAt:now(),err:null,changed:snap?.generated_at!==st.snap?.generated_at};
   }catch(e){return{...st,err:String(e?.message||e),changed:false}}
 }
-const VIEW={num,sgn,dm,wordOf,changeLog,leadOf,tactLine,integrityOf,closedBelowCap,capExitText,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
+const VIEW={num,sgn,dm,outlookView,rangeLine,riskLines,eventsView,cardGroups,qualityLine,wordOf,changeLog,leadOf,tactLine,integrityOf,closedBelowCap,capExitText,overlayLines,blockRows,whyOf,tactOf,triggersOf,levelsText,resultText,tactRows,dataNotes,warnMap,holdOf,pauseOf,toneOf,badge,cardFace,executionPolicySentence,monitorModel,ruleScore,detView,alarmCount,policyFacts,methodParts,aiPolicy,aiHead,pullSnapshot,srcState,POLL_MS,ACT_DOWN_H};
 /* VIEW:END */
 const $=id=>document.getElementById(id);
 /* Канвасы рисуются вручную, поэтому берут цвета из тех же токенов, что и CSS —
@@ -812,7 +879,7 @@ function render(full=true){
   $("held").innerHTML=(stale?[`Последний вердикт от ${dmt(S.generated_at)}, не действует: ${S.verdict}`]:safe(()=>holdOf(S),[])).map(x=>`<div>${esc(x)}</div>`).join("");
   $("sbText").textContent=pause?`скрыта · ${pause.lead}`:`${pc(S.decision?.target_pct)} лимита B · ${S.verdict}`;
   if(!full)return;
-  for(const f of [renderWhy,renderTact,()=>renderStats(now),()=>renderLog(now),()=>renderSources(now),renderBlocks,renderDetectors,renderMethod,renderContrib,renderMonitoring])safe(f);
+  for(const f of [renderOutlook,()=>renderAhead(now),renderWhy,renderTact,()=>renderStats(now),()=>renderLog(now),()=>renderSources(now),renderBlocks,renderDetectors,renderMethod,renderContrib,renderMonitoring])safe(f);
   const tact=tactOf(S);$("foot").textContent=`Снимок обновляется${tact?` каждые ≈${NB}${tact}${NB}мин`:""}; дневные и недельные ряды меняются реже.`;
 }
 function renderStrategy(now){
@@ -823,15 +890,17 @@ const staleLimit=MODEL_POLICY_V1.forward_monitoring.operational_pause.snapshot_s
 const gate=evaluateActionGateV1({generatedAt:SNAP.generated_at,now,staleLimitHours:staleLimit,decision:SNAP.decision,operationalStatus:SNAP.monitoring?.health?.operational_status});
 // Единица главного числа стоит в подписи во всех состояниях, включая паузу и оверлеи.
 const unit=`<div class="eyebrow">Цель · доля лимита B</div>`;
+$("foots").innerHTML="";
 if(!gate.actionable){const p=safe(()=>pauseOf(SNAP,gate,NET,now,staleLimit))||{lead:"Цель скрыта",sub:""};el.className="strategy";
   el.innerHTML=`<div class="dial">${unit}<div class="pct">—</div><div class="sub">цель скрыта</div></div><div class="act"><div class="eyebrow">Пауза</div><div class="lead">${esc(p.lead)}</div><div class="warnline">${esc(p.sub)}</div></div><div class="trig">${p.tab?'<div><button class="btn" data-act="reload">Перечитать</button></div>':""}</div>`;return p}
-const target=Number.isFinite(D.target_pct)?D.target_pct:null,base=fin(D.base_target_pct)?D.base_target_pct:null,tone=toneOf(target),lead=safe(()=>leadOf(SNAP,now))||{text:target==null?"Цель не рассчитана":`Цель ${pc(target)}`},res=safe(()=>resultText(SNAP)),ov=safe(()=>overlayLines(SNAP),[]);
+const target=Number.isFinite(D.target_pct)?D.target_pct:null,base=fin(D.base_target_pct)?D.base_target_pct:null,tone=toneOf(target),lead=safe(()=>leadOf(SNAP,now))||{text:target==null?"Цель не рассчитана":`Цель ${pc(target)}`},res=safe(()=>resultText(SNAP)),phone=safe(()=>rangeLine(SNAP),null),ov=safe(()=>overlayLines(SNAP),[]);
 // Лестница числами: видно место цели и обрыв 45 → 95; ступень самого режима подчёркнута, если цель сдвинул оверлей.
 const ladder=[...new Set([...Object.values(POLICY_V1.ladder),...(target==null?[]:[target])])].sort((a,b)=>a-b).map(r=>r===target?`<b>${r}</b>`:r===base?`<u>${r}</u>`:`<span>${r}</span>`).join("");
 const moved=target!=null&&base!=null&&target!==base?`<div class="sub">режим даёт ${pc(base)} · ${OVL[arr(D.binding_overlays).filter(o=>OVL[o]).at(-1)]||"оверлей"} ${target>base?"поднял":"опустил"} до ${pc(target)}</div>`:"";
 const trig=safe(()=>triggersOf(SNAP,now),[]).map(t=>`<div class="tg"><span class="${t.dir}">${t.dir==="up"?"↑":t.dir==="dn"?"↓":"·"}</span><b>${fin(t.pct)?pc(t.pct):""}</b><span>${t.more?"или ниже — ":""}${esc(t.text)}</span></div>`).join("");
 el.className="strategy "+tone;
-el.innerHTML=`<div class="dial">${unit}<div class="pct ${tone}">${target==null?"—":target+"%"}</div><div class="ladder">${ladder}</div>${moved}<div class="sub">B — ваш потолок позиции в BTC</div></div><div class="act"><div class="eyebrow">Что делать сейчас</div><div class="lead">${esc(lead.text)}</div>${[lead.plan,target!==base&&ov.length?null:lead.cause,...ov,tactLine(SNAP,lead)].filter(Boolean).map(x=>`<div class="warnline">${esc(x)}</div>`).join("")}</div><div class="trig"><div class="eyebrow">Что изменит цель</div>${trig}<div class="ctx">${esc(safe(()=>levelsText(SNAP),""))}</div></div>${res?`<div class="foot"><b>Результат</b> ${esc(res)}</div>`:""}<div class="foot">${esc(executionPolicySentence(SNAP.monitoring?.assumptions?.tranched_execution))}</div>`;
+el.innerHTML=`<div class="dial">${unit}<div class="pct ${tone}">${target==null?"—":target+"%"}</div><div class="ladder">${ladder}</div>${moved}<div class="sub">B — ваш потолок позиции в BTC</div>${safe(()=>riskLines(SNAP),[]).map((x,i)=>`<div class="sub"${i?' style="margin-top:2px"':""}>${esc(x)}</div>`).join("")}${phone?`<div class="sub phone">${esc(phone)}</div>`:""}</div><div class="act"><div class="eyebrow">Что делать сейчас</div><div class="lead">${esc(lead.text)}</div>${[lead.plan,target!==base&&ov.length?null:lead.cause,...ov,tactLine(SNAP,lead)].filter(Boolean).map(x=>`<div class="warnline">${esc(x)}</div>`).join("")}</div><div class="trig"><div class="eyebrow">Что изменит цель</div>${trig}<div class="ctx">${esc(safe(()=>levelsText(SNAP),""))}</div></div>`;
+$("foots").innerHTML=`${res?`<div class="foot"><b>Результат</b> ${esc(res)}</div>`:""}<div class="foot">${esc(executionPolicySentence(SNAP.monitoring?.assumptions?.tranched_execution))}</div>`;
 return null}
 // Общая шкала ±60 пунктов для всех дорожек; линии порогов и заливка зон приходят из тех же чисел,
 // что и правила, а не из CSS: прежние цветные зоны полосы не совпадали ни с одним порогом движка.
@@ -851,6 +920,21 @@ function renderWhy(){
   }
   $("why").innerHTML=h+"</div>";
 }
+// Полосы исходов — одного оттенка: светлая — девять из десяти, насыщенная — две трети; черта — цена сейчас.
+function renderOutlook(){
+  const v=outlookView(SNAP),el=$("outlook");el.hidden=!v;if(!v){el.innerHTML="";return}
+  const k=u=>num(u/1e3),head=`<div class="eyebrow">Куда может пойти цена · по ценам опционов</div>`,h=v.history;
+  const hist=h?`<div class="hist"><div class="eyebrow">Что бывало в таком состоянии</div><table><thead><tr><th>${esc(h.label)}${h.ratio?`, сейчас ${num(h.ratio,2)} от неё`:""}</th>${h.rows.map(r=>`<th class="num">${r.after===365?"год":r.after+NB+"дн."}</th>`).join("")}</tr></thead><tbody><tr><td>медиана</td>${h.rows.map(r=>`<td class="num"><b>${sgn(r.median)}${NB}%</b></td>`).join("")}</tr><tr><td>цена выросла</td>${h.rows.map(r=>`<td class="num">${num(r.up)}${NB}%</td>`).join("")}</tr></tbody></table>${h.episodes.length?`<details><summary>${h.episodes.length} случаев ниже 200-недельной с ${esc(h.since)} года</summary><table><thead><tr><th>Вход</th><th class="num">$</th><th class="num">30</th><th class="num">90</th><th class="num">180</th><th class="num">год</th><th class="num">худшее</th></tr></thead><tbody>${h.episodes.map(e=>`<tr><td>${esc(ruDate(e.day))}</td><td class="num">${e.price_usd.toLocaleString("ru-RU")}</td>${e.after.map(a=>`<td class="num">${a==null?"идёт":a>=900?`×${num(1+a/100)}`:sgn(a)}</td>`).join("")}<td class="num">${num(e.worst)}</td></tr>`).join("")}</tbody></table></details>`:`<div class="key">${h.days.toLocaleString("ru-RU")} дн. с ${esc(h.since)} года</div>`}</div>`:"";
+  if(v.empty){el.innerHTML=`<div class="empty">${head}<div style="margin-top:7px">${esc(v.empty)}</div></div>${hist}`;return}
+  const bar=r=>`<div class="rng" title="подразумеваемая волатильность ${num(r.iv)} %, открытый интерес ${num(r.oi/1e3)} тыс. BTC"><div class="cap"><b>${esc(r.title)}</b><span>${num(r.days)}${NB}дн.</span></div><div class="bar" role="img" aria-label="${esc(`${r.title}: две трети исходов ${k(r.in[0])}–${k(r.in[1])} тыс. $, девять из десяти ${k(r.out[0])}–${k(r.out[1])} тыс. $`)}"><i style="left:${r.x.out[0]}%;width:${r.x.out[1]-r.x.out[0]}%"></i><i class="in" style="left:${r.x.in[0]}%;width:${r.x.in[1]-r.x.in[0]}%"></i><u style="left:${v.xNow}%"></u></div><div class="ends">${[[r.out[0],r.x.out[0],""],[r.in[0],r.x.in[0],"in"],[r.in[1],r.x.in[1],"in"],[r.out[1],r.x.out[1],""]].map(([u,x,c])=>`<span class="${c}" style="left:${Math.max(3,Math.min(97,x))}%">${k(u)}</span>`).join("")}</div></div>`;
+  const mv=x=>x==null?"":x===0?"0":sgn(x,Math.abs(x)<10?1:0),cell=c=>c?`<b>${num(c.p)}${NB}%</b>${v.changes?` <small>${mv(c.day)||"—"} / ${mv(c.week)||"—"}</small>`:""}`:"—";
+  const up=v.levels.filter(l=>l.side==="above"),dn=v.levels.filter(l=>l.side!=="above"),row=l=>`<tr><td>${l.side==="above"?"выше":"ниже"}${NB}${k(l.usd)}</td>${l.cells.map(c=>`<td class="num">${cell(c)}</td>`).join("")}</tr>`;
+  el.innerHTML=`<div>${head}${v.ranges.map(bar).join("")}<div class="key"><span><i></i>две трети исходов</span><span><i class="out"></i>девять из десяти</span><span><i class="now"></i>сейчас ${num(v.price/1e3,1)}${NB}тыс.${NB}$</span></div></div><div><div class="eyebrow">Вероятность${v.changes?" · изменение за сутки / неделю, п.п.":""}</div><table><thead><tr><th>BTC, тыс.${NB}$</th>${v.ranges.map(r=>`<th class="num">${esc(r.title)}</th>`).join("")}</tr></thead><tbody>${up.map(row).join("")}${dn.map(row).join("")}</tbody></table></div>${hist}`;
+}
+function renderAhead(now=Date.now()){
+  const v=eventsView(SNAP,now),el=$("ahead"),one=e=>`<span class="ev"><b>${esc(e.when)}</b> ${/^https:/.test(String(e.url))?`<a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a>`:esc(e.title)}</span>`;
+  el.hidden=!v.main.length;el.innerHTML=v.main.length?`<span class="eyebrow" style="margin-right:12px">Впереди</span>${v.main.map(one).join(" ")}${v.rest.length?` <details><summary>ещё ${v.rest.length}</summary> ${v.rest.map(one).join(" ")}</details>`:""}`:"";
+}
 function renderTact(){$("tact").innerHTML=`<div class="ax t">${tactRows(SNAP).map(r=>{const a=X(r.zone[1]),b=X(r.zone[2]);return`<span class="n">${r.label}</span>${track(r.v,r.cls,r.marks,`linear-gradient(90deg,var(--neutral-bg) 0 ${a}%,var(--${r.zone[0]}-bg) ${a}% ${b}%,var(--neutral-bg) ${b}% 100%)`)}<b class="c">${sgn(r.v,1)}</b><span class="st">${r.note}</span>`}).join("")}</div>`}
 function renderStats(now){const S=SNAP,q=S.scores||{},p=x=>`${Math.round((x||0)*100)}%`;
   $("price").textContent=fin(S.price)?`$${Math.round(S.price).toLocaleString("en-US")}`:"—";$("priceAge").textContent=`BTC / USD${S.price_observed_at?" · "+since(S.price_observed_at,now):""}`;
@@ -866,7 +950,13 @@ function renderLog(now=Date.now()){
 }
 function drawSpark(canvas,series,score){if(!series||series.length<2)return;const ctx=canvas.getContext("2d"),w=canvas.clientWidth||250,h=35,dpr=devicePixelRatio||1;canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);const vals=series.map(x=>Number(x.v)).filter(Number.isFinite);if(vals.length<2)return;let mn=Math.min(...vals),mx=Math.max(...vals);if(mx===mn){mx+=1;mn-=1}ctx.strokeStyle=score<0?cssVar("--bad"):score>0?cssVar("--good"):cssVar("--neutral");ctx.lineWidth=1.4;ctx.beginPath();vals.forEach((v,i)=>{const x=i/(vals.length-1)*w,y=h-2-(v-mn)/(mx-mn)*(h-4);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()}
 // В заголовке блока S — балл, который читает боевое правило; балл по карточкам (методика v1), если он другой, — рядом.
-function renderBlocks(){const root=$("blocks"),warn=warnMap(SNAP),now=Date.now(),L=liveIn(SNAP);root.innerHTML="";for(const [id,b] of Object.entries(SNAP.blocks||{})){const sec=document.createElement("section"),own=L&&fin(L.blocks[id])?L.blocks[id]:null,byCards=own!=null&&fin(b.strategic?.score)&&num(own)!==num(b.strategic.score)?` (по карточкам ${sgn(b.strategic.score)})`:"";sec.className="block";sec.innerHTML=`<div class="block-head"><h2>${esc(b.roman)} · ${esc(b.title)}</h2><span class="sub">${esc(b.subtitle)}</span><span class="block-score">S ${sgn(own??b.strategic?.score)}${byCards} · T ${sgn(b.tactical?.score)}</span></div><div class="grid"></div>`;const grid=sec.querySelector(".grid");for(const m of objs(SNAP.metrics).filter(x=>x.block===id)){const card=document.createElement("article"),f=cardFace(m),rs=ruleScore(SNAP,m);card.className=`card ${cls(m.score)}`;const scClass=m.score>0?"pos":m.score< -1?"neg":m.score<0?"warn":"";card.innerHTML=`<div class="ctop"><div class="cname">${esc(m.name)}</div><div class="score ${scClass}" title="${m.vote?"голосующая карточка":"справочная карточка: значение показывается, в баллы не входит"}">${esc(m.vote?badge(m.score):"без голоса")}</div></div><div class="cvalue${f.text?" text":""}">${esc(f.value)}${m.unit?` <small>${esc(m.unit)}</small>`:""}</div><div class="delta">${esc(f.delta)}</div>${rs?`<div class="delta">в боевом правиле балл ${sc(rs.score)}${rs.why?`: ${esc(rs.why)}`:""}</div>`:""}${(warn[m.id]||[]).map(x=>`<div class="dw">⚠ ${esc(x)}</div>`).join("")}<div class="spark"><canvas aria-hidden="true"></canvas></div><div class="meta"><span class="${m.stale?"stale":""}">${m.stale?"резерв / partial · ":""}наблюдение ${since(m.observed_at,now)}</span><span class="links" title="${esc(m.source||"источники")}">${sourceLinks(m)}</span></div><details class="how"><summary>как считается</summary><div class="note">${esc(f.note)}</div></details>`;grid.appendChild(card);requestAnimationFrame(()=>drawSpark(card.querySelector("canvas"),m.series,m.score))}root.appendChild(sec)}}
+function renderBlocks(){const root=$("blocks"),warn=warnMap(SNAP),now=Date.now(),L=liveIn(SNAP);root.innerHTML="";for(const [id,b] of Object.entries(SNAP.blocks||{})){const sec=document.createElement("section"),own=L&&fin(L.blocks[id])?L.blocks[id]:null,byCards=own!=null&&fin(b.strategic?.score)&&num(own)!==num(b.strategic.score)?` (по карточкам ${sgn(b.strategic.score)})`:"";sec.className="block";sec.innerHTML=`<div class="block-head"><h2>${esc(b.roman)} · ${esc(b.title)}</h2><span class="sub">${esc(b.subtitle)}</span><span class="block-score">S ${sgn(own??b.strategic?.score)}${byCards} · T ${sgn(b.tactical?.score)}</span></div><div class="grid"></div>`;const G=cardGroups(SNAP,id),draw=(grid,m)=>{const card=document.createElement("article"),f=cardFace(m),rs=ruleScore(SNAP,m);card.className=`card ${cls(m.score)}`;const scClass=m.score>0?"pos":m.score< -1?"neg":m.score<0?"warn":"";card.innerHTML=`<div class="ctop"><div class="cname">${esc(m.name)}</div><div class="score ${scClass}" title="${m.vote?"голосующая карточка":"справочная карточка: значение показывается, в баллы не входит"}">${esc(m.vote?badge(m.score):"без голоса")}</div></div><div class="cvalue${f.text?" text":""}">${esc(f.value)}${m.unit?` <small>${esc(m.unit)}</small>`:""}</div><div class="delta">${esc(f.delta)}</div>${rs?`<div class="delta">в боевом правиле балл ${sc(rs.score)}${rs.why?`: ${esc(rs.why)}`:""}</div>`:""}${(warn[m.id]||[]).map(x=>`<div class="dw">⚠ ${esc(x)}</div>`).join("")}<div class="spark"><canvas aria-hidden="true"></canvas></div><div class="meta"><span class="${m.stale?"stale":""}">${m.stale?"резерв / partial · ":""}наблюдение ${since(m.observed_at,now)}</span><span class="links" title="${esc(m.source||"источники")}">${sourceLinks(m)}</span></div><details class="how"><summary>как считается</summary><div class="note">${esc(f.note)}</div></details>`;grid.appendChild(card);requestAnimationFrame(()=>drawSpark(card.querySelector("canvas"),m.series,m.score))};
+  for(const m of G.main)draw(sec.querySelector(".grid"),m);
+  // Карточки без голоса рисуются при раскрытии: у скрытого холста нет ширины. Состояние помнится на устройстве.
+  if(G.rest.length){const d=document.createElement("details"),key=`more-${id}`,fill=()=>{const g=d.querySelector(".grid");if(d.open&&!g.children.length)for(const m of G.rest)draw(g,m)};
+    d.className="more";d.innerHTML=`<summary>ещё ${G.rest.length} без голоса: <span>${esc(G.rest.map(m=>m.name).join(", "))}</span></summary><div class="grid"></div>`;d.open=uiState()[key]===true;
+    d.addEventListener("toggle",()=>{fill();uiSave(key,d.open)});sec.appendChild(d);root.appendChild(sec);fill();continue}
+  root.appendChild(sec)}}
 // Состояние, входы, текст и роль детектора — из detView: у набора v3 «восстановление», «макрошок» и «Дистрибуция»
 // показаны так, как их читает боевое правило. Пустая строка входов или текста не оставляет на карточке пустого места.
 function renderDetectors(){$("detectors").innerHTML=detView(SNAP).map(d=>{
@@ -891,7 +981,7 @@ function renderMonitoring(){
   const mon=SNAP.monitoring;if(!mon){$("monitoring").innerHTML="<p>Журнал форвард-наблюдения ещё не создан.</p>";return}
   const m=monitorModel(SNAP),f=(v,d=2,u=NB+"%")=>v==null||!fin(Number(v))?"—":num(Number(v),d)+u;
   const row=r=>`<tr><td>${esc(r.label)}</td><td class="num">${f(r.p.current_target_pct,1)}</td><td class="num">${fin(r.p.net_return_pct)?sgn(r.p.net_return_pct,2)+NB+"%":"—"}</td><td class="num">${f(r.p.max_drawdown_pct)}</td><td class="num">${f(r.p.annualized_volatility_pct,1)}</td><td class="num">${esc(r.sharpe??"—")}</td><td class="num">${f(r.p.turnover_pct,0)}${r.id==="policy_v1"&&fin(m.changes)?` · ${m.changes}${NB}${plural(m.changes,"смена","смены","смен")} цели`:""}</td><td class="num">${f(r.p.transaction_cost_pct)}</td><td class="num">${r.gap?`${sgn(r.gap.pp,1)}${NB}п.п.${fin(r.gap.days)?` за ${num(r.gap.days)}${NB}дн.`:""}`:"—"}</td></tr>`;
-  $("monitoring").innerHTML=`<p><b>С ${m.from?dm(m.from):"—"}, ${num(m.days)} дн.</b> Статус: ${esc(m.status)}; следующий рубеж — ${fin(mon.next_review_day)?`день ${mon.next_review_day}`:"по решению владельца"}. Издержки — ${num(mon.assumptions?.transaction_cost_bps_per_full_turnover)} б.п. на полный оборот.</p><table><thead><tr><th>Вариант</th><th class="num">Доля сейчас</th><th class="num">Доход за ${num(m.days)} дн.</th><th class="num">Макс. просадка</th><th class="num">Волатильность, годовых</th><th class="num">Sharpe, годовой${m.se?` (±${m.se})`:""}</th><th class="num">Оборот</th><th class="num">Издержки</th><th class="num">К политике на общем окне</th></tr></thead><tbody>${m.groups.map(g=>`<tr class="grp"><th colspan="9">${g.title}</th></tr>${g.rows.map(row).join("")}`).join("")}</tbody></table>${m.decomp?`<p>${esc(m.decomp)}.</p>`:""}${m.inv?`<p><b>К порогам расследования</b> (действуют с ${m.inv.fromDay}-го дня): отставание от постоянных 50 % — ${num(m.inv.ret,1)} п.п. при пороге ${num(m.inv.retLimit)}; разрыв Sharpe с лучшим простым ориентиром — ${num(m.inv.sharpe,1)} при пороге ${num(m.inv.sharpeLimit,2)}.</p>`:""}${m.revisions?`<p><b>Пересмотры данных:</b> ${esc(m.revisions)}.</p>`:""}${m.corrections.map(x=>`<p><b>Поправка:</b> ${esc(x)}.</p>`).join("")}`;
+  $("monitoring").innerHTML=`<p><b>С ${m.from?dm(m.from):"—"}, ${num(m.days)} дн.</b> Статус: ${esc(m.status)}; следующий рубеж — ${fin(mon.next_review_day)?`день ${mon.next_review_day}`:"по решению владельца"}. Издержки — ${num(mon.assumptions?.transaction_cost_bps_per_full_turnover)} б.п. на полный оборот.</p>${(()=>{const thead=`<thead><tr><th>Вариант</th><th class="num">Доля сейчас</th><th class="num">Доход за ${num(m.days)} дн.</th><th class="num">Макс. просадка</th><th class="num">Волатильность, годовых</th><th class="num">Sharpe, годовой${m.se?` (±${m.se})`:""}</th><th class="num">Оборот</th><th class="num">Издержки</th><th class="num">К политике на общем окне</th></tr></thead>`,count=m.rest.reduce((a,g)=>a+g.rows.length,0);return`<table>${thead}<tbody>${m.main.map(row).join("")}</tbody></table>${count?`<details><summary>ещё ${count} ${plural(count,"линия","линии","линий")}: ориентиры, кандидаты, атрибуция, исполнение</summary><table>${thead}<tbody>${m.rest.map(g=>`<tr class="grp"><th colspan="9">${g.title}</th></tr>${g.rows.map(row).join("")}`).join("")}</tbody></table></details>`:""}`})()}${m.decomp?`<p>${esc(m.decomp)}.</p>`:""}${m.inv?`<p><b>К порогам расследования</b> (действуют с ${m.inv.fromDay}-го дня): отставание от постоянных 50 % — ${num(m.inv.ret,1)} п.п. при пороге ${num(m.inv.retLimit)}; разрыв Sharpe с лучшим простым ориентиром — ${num(m.inv.sharpe,1)} при пороге ${num(m.inv.sharpeLimit,2)}.</p>`:""}${m.revisions?`<p><b>Пересмотры данных:</b> ${esc(m.revisions)}.</p>`:""}${m.corrections.map(x=>`<p><b>Поправка:</b> ${esc(x)}.</p>`).join("")}`;
 }
 function renderMethod(){$("method").innerHTML=`${renderPolicyStatus()}<h3>Как получается режим</h3>${methodParts(SNAP).map(([title,text])=>`<p><b>${esc(title)}.</b> ${esc(text)}</p>`).join("")}`}
 const AI_LS="btc21m.ai.v1";
@@ -922,7 +1012,9 @@ function aiCompact(){
     policy:aiPolicy(S),
     block_bands:blockRows(S).map(r=>({block:r.key,score:r.score,band:r.band,half_steps_to_next_band:r.near})),
     blocks:Object.fromEntries(Object.entries(S.blocks||{}).map(([k,b])=>[k,{title:b.title,S:b.strategic?.score==null?null:Math.round(b.strategic.score),T:b.tactical?.score==null?null:Math.round(b.tactical.score),coverage:b.strategic?.coverage}])),
-    detectors:detView(S).map(d=>({id:d.id,name:d.name,state:d.state,inputs:d.inputs,logic:d.logic,role:d.role})),data_warnings:S.data_warnings??[],
+    detectors:detView(S).map(d=>({id:d.id,name:d.name,state:d.state,inputs:d.inputs,logic:d.logic,role:d.role})),data_warnings:S.data_warnings??[],quality_reasons:S.quality_reasons??[],
+    // Прогноз из цен опционов, справка «что бывало» и события: справочные, на решение не влияют.
+    outlook:S.outlook&&typeof S.outlook==="object"?{...S.outlook,trail:undefined,history:outlookView(S)?.history??null}:null,events:S.events??[],
     metrics:objs(S.metrics).map(m=>({id:m.id,name:m.name,value:m.value,delta:m.delta,score:m.score,vote:m.vote,block:m.block,family:m.family,note:m.note,stale:m.stale,observed_at:m.observed_at})),
     history_daily:hist};
 }
@@ -997,7 +1089,8 @@ addEventListener("click",e=>{const a=e.target?.dataset?.act;if(a==="reload")refr
 let rsz=null;addEventListener("resize",()=>{clearTimeout(rsz);rsz=setTimeout(()=>{if(SNAP)renderBlocks()},250)});
 // Сворачиваемые панели помнят своё состояние на устройстве.
 const UI_LS="btc21m.ui.v1",uiState=()=>{try{return JSON.parse(localStorage.getItem(UI_LS)||"{}")||{}}catch(e){return{}}};
-for(const d of document.querySelectorAll("details.panel[id]")){const s=uiState();if(typeof s[d.id]==="boolean")d.open=s[d.id];d.addEventListener("toggle",()=>{try{localStorage.setItem(UI_LS,JSON.stringify({...uiState(),[d.id]:d.open}))}catch(e){}})}
+function uiSave(key,open){try{localStorage.setItem(UI_LS,JSON.stringify({...uiState(),[key]:open}))}catch(e){}}
+for(const d of document.querySelectorAll("details.panel[id]")){const s=uiState();if(typeof s[d.id]==="boolean")d.open=s[d.id];d.addEventListener("toggle",()=>uiSave(d.id,d.open))}
 // Снимок перечитывается по таймеру и при возврате на вкладку.
 setInterval(refresh,POLL_MS);document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});refresh();
 </script>

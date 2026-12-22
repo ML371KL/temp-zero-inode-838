@@ -10,6 +10,7 @@ import { POLICY_SUITE_V1 } from "../docs/policy-suite-v1.mjs";
 import { POLICY_SUITE_V3, POLICY_SUITE_V3_DECISION_RECORD, policySuiteContractV3, policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE, allocationDecisionV3, evaluateShadowVariantsV1, evaluateV3Inputs } from "../docs/policy-v3-candidate.mjs";
 import { buildDecisionRecordV1, policySuiteDigestV1, sha256 } from "./forward-monitor-v1.mjs";
+import { optionalFieldProblemsV1 } from "./public-snapshot-contract.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
 import { acceptsSupersededSuiteV3, KNOWN_SUITE_HASHES, LIVE_REGIMES_V3, LIVE_SUITE_ID_V3, SUPERSEDED_PUBLISHED_V3, SUPERSEDED_SUITE_HASHES_V3, buildLiveDecisionV3, fixDiffV3, fixSnapshotV3, liveInputsV3, liveIntegrityCardV3, liveRegimeBirthV3, liveRegimeMetaV3, policySuiteDigestV3, reproduceDecisionV3, supersededMetadataV3, supersededSuiteHashV3 } from "./live-decision-v3.mjs";
 
@@ -118,6 +119,15 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
   assert.deepEqual(outs[2].birth,outs[1].birth,"между фиксами запись о рождении переносится");
   assert.deepEqual([outs[4].birth.candidate,outs[4].birth.from_candidate,outs[4].birth.t],["transition","deteriorating",iso(at(2,6))],"рождение кандидата повышения — на фиксе, где он появился");
   assert.deepEqual(outs[6].birth,outs[4].birth,"принятие кандидата новой записи не создаёт");
+  // Первый фикс новой ревизии движка: снимок прошлого фикса ревизии не называет (до 2.17.0) или называет другую —
+  // разница баллов объясняется правилом, а не рынком; следующий фикс — снова разницей.
+  assert.equal(metas[3].fix.engine_revision,POLICY_V3_CANDIDATE.revision);
+  for(const engine_revision of [undefined,3]){
+    const before=clone(metas[1]);before.fix.engine_revision=engine_revision;
+    const ruled=liveRegimeBirthV3({previousMeta:before,meta:metas[3],metrics:[],now:at(1,6),price:1});
+    assert.deepEqual([ruled.candidate,ruled.note,ruled.blocks,ruled.families,ruled.detectors],["deteriorating","rules",{},[],[]],"смена ревизии между фиксами — причина в правилах");
+    assert.deepEqual(optionalFieldProblemsV1("regime_birth",{strategic:ruled,tactical:null}),[]);
+  }
 }
 
 // ================= 3. Полы: ступени восстановления и согласие двух окон =================

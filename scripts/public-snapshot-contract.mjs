@@ -293,7 +293,7 @@ function regimeBirthProblems(value) {
     if (!isIsoTime(record.t)) out.push(`${path}.t: нужна метка времени`);
     if (!REGIME_LABELS.has(record.candidate) || !REGIME_LABELS.has(record.from_candidate) || record.candidate === record.from_candidate) out.push(`${path}: candidate и from_candidate — две разные известные метки режима`);
     if (!numberOrNull(record.price ?? null)) out.push(`${path}.price: число или null`);
-    if (!(record.note === null || record.note === undefined || record.note === "coverage")) out.push(`${path}.note: null или "coverage"`);
+    if (!(record.note === null || record.note === undefined || ["coverage", "rules", "no_previous_fix"].includes(record.note))) out.push(`${path}.note: null, "coverage", "rules" или "no_previous_fix"`);
     out.push(...familyRowProblems(record.families, `${path}.families`), ...detectorRowProblems(record.detectors, `${path}.detectors`));
     if (horizon === "strategic") {
       if (!isObject(record.blocks)) out.push(`${path}.blocks: ожидался объект`);
