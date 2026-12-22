@@ -82,7 +82,7 @@ try{
     assert.equal(c.value,`+${oiExpected.toFixed(1)}% / 24ч`);
     // «Цена × OI» — тоже в монетах: семидневной базы в этой истории нет, карточка называет OI в BTC.
     const q=card(got.pub,"oi_quality");
-    assert.deepEqual([q.value,q.delta,/в монетах \(BTC\)/.test(q.note)],["история накапливается","OI 112.5 тыс. BTC",true],"карточка «цена × OI» пересчитана по OI в монетах");
+    assert.deepEqual([q.value,q.delta,/в монетах \(BTC\)/.test(q.note)],["история накапливается",`OI 112.5 тыс. BTC · охват ${q.coverage.share_pct}%`,true],"карточка «цена × OI» пересчитана по OI в монетах");
     assert.ok(got.pub.history.at(-1).raw?.oi_btc_by_venue&&!("oi_by_venue" in got.pub.history.at(-1).raw),"в публикуемой строке истории — OI в монетах");
     assert.equal(c.delta,`цена +${priceExpected.toFixed(1)}% / 24ч`,"цена обязана сравниваться с ТЕМ ЖЕ снимком, а не с закрытием прошлых суток");
     // Пауза публикации: ближайший снимок — 26 часов назад. Подпись называет настоящее окно.
@@ -164,6 +164,43 @@ try{
     // Прибавка к размеру публичного снимка — в пределах потолков.
     const bytes=optionalSnapshotBytesV1(s);
     assert.ok(bytes.total>0&&bytes.total<Object.values(OPTIONAL_FIELD_MAX_BYTES).reduce((a,b)=>a+b,0));
+  }
+
+  // ---- Выпуск 2.17.0. Прогноз, риск, события и покрытие OI — в снимке; решение от них не зависит ----
+  {
+    const s=cold.pub,o=s.outlook;
+    assert.deepEqual([o.reason,o.horizons.map(h=>h.key),o.horizons.every(h=>h.levels.length>0),o.trail.length],[null,["near","far"],true,1],"прогноз посчитан по книге опционов пакета деривативов");
+    assert.ok(["above","mixed","below_200d","below_200w"].includes(o.history_state),"состояние тренда для справки — от движка");
+    assert.equal(o.risk.target_pct,s.decision.target_pct,"риск — на доле решения");
+    // Календарь однажды кончится — тогда в строке останутся экспирации из книги опционов, и проверка обязана это пережить.
+    assert.ok(s.events.some(e=>e.key==="options"&&e.oi_btc>0)&&s.events.every(e=>Date.parse(e.at)+DAY>Date.parse(s.generated_at)),"события — впереди");
+    assert.deepEqual([s.quality_reasons,s.decision.quality.status],[[],"good"]);
+    assert.deepEqual(Object.keys(card(s,"oi_quality").coverage),["tracked_btc","venues","compared_venues","cme_btc","cme_as_of","share_pct"]);
+    assert.equal(card(s,"carry_regime").source,card(s,"oi_quality").source,"подпись источника у карточек плеча — одна, по пакету");
+    // Книга опционов старше трёх часов или её нет: блок пуст с причиной, след на месте, решение то же до цели.
+    const real=()=>({...structuredClone(cold.state),mock:false}),base=offlineTick(real()),drop=change=>{const st=real();change(st.datasets.derivatives);return offlineTick(st);};
+    const old=drop(d=>{d.options_view.at=new Date(Date.now()-4*H).toISOString();}),none=drop(d=>{delete d.options_view;});
+    for(const [got,reason] of [[base,null],[old,"options_stale"],[none,"no_options"]]){
+      assert.deepEqual([got.pub.outlook.reason,got.pub.outlook.trail.length],[reason,1]);
+      assert.deepEqual([got.pub.regime,got.pub.decision.target_pct,got.pub.decision.quality.status,got.pub.decision.binding_overlays],[base.pub.regime,base.pub.decision.target_pct,base.pub.decision.quality.status,base.pub.decision.binding_overlays],`решение не зависит от прогноза (${reason})`);
+      assert.deepEqual([optionalSnapshotProblemsV1(got.pub),got.pub.diagnostics,got.verify.status],[[],[],0],got.verify.text);
+    }
+    assert.ok(old.pub.outlook.risk===null&&old.pub.outlook.horizons.length===0);
+    // Испорченный след раздул блок сверх бюджета: прогноз пуст и назван в диагностике, снимок проходит проверку, цель та же.
+    const spoiled=real();spoiled.outlook.trail=[{t:new Date(Date.now()-H).toISOString(),e:{x:Array.from({length:9000},()=>1)}}];
+    const sick=offlineTick(spoiled);
+    assert.deepEqual([sick.pub.outlook.reason,sick.pub.outlook.trail,sick.pub.diagnostics.map(x=>x.scope),sick.verify.status,sick.pub.decision.target_pct],["failed",[],["outlook"],0,base.pub.decision.target_pct],sick.verify.text);
+    // Пол капитуляции стоит: риск — на цели с полом (40 %), а не на ступени режима (5 %), и назван срок снятия пола.
+    const capped=real(),v3=capped.monitoring.variants_state.v3;Object.assign(v3,{s:"defensive",c:"defensive",p:null,n:0,tg:40,cf:1,cx:0,ov:["capitulation_floor"],d:Math.floor(Date.now()/DAY)});
+    const held=offlineTick(capped).pub;
+    assert.deepEqual([held.decision.target_pct,held.decision.base_target_pct,held.outlook.risk.target_pct],[40,5,40]);
+    assert.deepEqual([typeof held.valuation_levels.floor_exit.price_usd,held.valuation_levels.floor_exit.price_usd===Math.round(held.price),base.pub.valuation_levels.floor_exit],["number",true,undefined],"срок снятия — у действующего пола и по нынешней цене");
+    // Сутки перекладки бирж в недельной ноге понижают качество и названы словами. Перекладка — вчера.
+    const st=real(),cm=st.datasets.coinmetrics.data,t=cm.SplyExNtv.at(-1).t,bump=(id,v)=>{const p=cm[id].find(x=>x.t===t);p.v=v;};
+    bump("FlowInExNtv",1_000);bump("FlowOutExNtv",200_000);cm.SplyExNtv.at(-1).v=cm.SplyExNtv.at(-2).v-199_000;
+    const moved=offlineTick(st),day=new Date(t).toISOString().slice(0,10);
+    assert.deepEqual([moved.pub.decision.quality.degraded_inputs,moved.pub.decision.quality.status],[1,"degraded"]);
+    assert.ok(moved.pub.quality_reasons.some(x=>x.code==="exchange_migration"&&x.text.includes(`${day.slice(8,10)}.${day.slice(5,7)}`)),"причина названа словами и датой");
   }
 
   // ---- C4. Второй такт на том же состоянии: разница снимков описывает только настоящие изменения ----

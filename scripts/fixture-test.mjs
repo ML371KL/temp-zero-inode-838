@@ -63,8 +63,10 @@ try{
 
   const d=await fetchDerivatives();
   assert.equal(d.partial,false);
-  assert.equal(d.source_urls.length,4,"all derivative source links exposed");
+  assert.equal(d.source_urls.length,6,"all derivative source links exposed");
   assert.equal(d.data.funding.length,4);
+  // Binance и Bybit не ответили: четыре площадки живы, пакет полный, отказ назван в тексте источника.
+  assert.match(d.errors.join(" "),/binance linear oi: .*bybit inverse: /,"отказ Binance и Bybit назван, но пакет не понижает");
   assert.equal(d.data.funding.find(x=>x.venue==="Hyperliquid").rate8h,0.0001,"hourly Hyperliquid funding normalized to 8h");
   assert.equal(d.data.funding.find(x=>x.venue==="Hyperliquid").oiUsd,3_000_000_000,"Hyperliquid OI = openInterest(BTC) × markPx (USD)");
   assert.equal(d.data.funding.find(x=>x.venue==="Deribit").oiUsd,1_200_000_000,"Deribit OI remains USD, no price multiplication");
@@ -77,6 +79,18 @@ try{
   assert.ok(d.data.basis>20&&d.data.basis<30,"annualized dated-future basis");
   assert.equal(d.data.skew,7,"OTM put-call IV proxy");
   assert.ok(Date.parse(d.observed_at)<=now&&Date.parse(d.observed_at)>=now-1000,"exchange observation time propagated");
+  assert.equal(d.options_view,null,"три опциона — не улыбка: вида книги нет, пакет от этого не страдает");
+  {
+    const perp=[["https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT",{openInterest:"110000"}],["https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT",{markPrice:"100000",lastFundingRate:"0.0001"}],
+      ["https://dapi.binance.com/dapi/v1/openInterest?symbol=BTCUSD_PERP",{openInterest:"15000000"}],["https://dapi.binance.com/dapi/v1/premiumIndex?symbol=BTCUSD_PERP",[{symbol:"BTCUSD_PERP",markPrice:"100000",lastFundingRate:"0.0001"}]],
+      ["https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT",{retCode:0,result:{list:[{markPrice:"100000",openInterest:"70000",singleOpenInterest:"35000",fundingRate:"0.0001",fundingIntervalHour:"8"}]}}],
+      ["https://api.bybit.com/v5/market/tickers?category=inverse&symbol=BTCUSD",{retCode:10001,retMsg:"params error"}]];
+    for(const [u,body] of perp)fixtures.set(u,body);
+    const all=await fetchDerivatives(),row=v=>all.data.funding.find(x=>x.venue===v);
+    assert.deepEqual([all.partial,all.data.funding.length,row("Binance").oiBtc,row("Binance inverse").oiBtc,row("Bybit").oiBtc,row("Bybit inverse")],[false,7,110000,15000,35000,undefined],"каждая площадка — своя нога: деловая ошибка одной остальных не снимает");
+    assert.match(all.errors.join(" "),/Bybit 10001 params error/);
+    for(const [u] of perp)fixtures.delete(u);
+  }
 
   const spot=await fetchSpot();
   assert.equal(spot.partial,false);

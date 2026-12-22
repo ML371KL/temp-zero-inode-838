@@ -10,6 +10,7 @@ import { POLICY_SUITE_V1 } from "../docs/policy-suite-v1.mjs";
 import { POLICY_SUITE_V3, POLICY_SUITE_V3_DECISION_RECORD, policySuiteContractV3, policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE, allocationDecisionV3, evaluateShadowVariantsV1, evaluateV3Inputs } from "../docs/policy-v3-candidate.mjs";
 import { buildDecisionRecordV1, policySuiteDigestV1, sha256 } from "./forward-monitor-v1.mjs";
+import { optionalFieldProblemsV1 } from "./public-snapshot-contract.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
 import { acceptsSupersededSuiteV3, KNOWN_SUITE_HASHES, LIVE_REGIMES_V3, LIVE_SUITE_ID_V3, SUPERSEDED_PUBLISHED_V3, SUPERSEDED_SUITE_HASHES_V3, buildLiveDecisionV3, fixDiffV3, fixSnapshotV3, liveInputsV3, liveIntegrityCardV3, liveRegimeBirthV3, liveRegimeMetaV3, policySuiteDigestV3, reproduceDecisionV3, supersededMetadataV3, supersededSuiteHashV3 } from "./live-decision-v3.mjs";
 
@@ -39,7 +40,7 @@ const iso=t=>new Date(t).toISOString(),clone=x=>JSON.parse(JSON.stringify(x));
 
 // ---------- синтетические входы движка (по образцу policy-v3-candidate-test.mjs) ----------
 const daily=(lastT,n,fn)=>Array.from({length:n},(_,i)=>({t:lastT-(n-1-i)*DAY,v:fn(i,n)}));
-// price: "up" — выше всех средних (тренд +2); "below200w" — ниже 200-недельной (тренд −2).
+// price: "up" — выше всех средних (тренд +2); "below200w" — ниже 200-недельной (тренд −1, до ревизии 3 набора −2).
 function seriesFor(now,{deep=50,price="up"}={}){
   const today=Math.floor(now/DAY)*DAY,closes=daily(today-DAY,1500,price==="up"?i=>50_000+20*i:(i,n)=>(i===n-1?95_000:100_000));
   return{hashrate:daily(today,200,()=>9e20),difficulty:Array.from({length:20},(_,i)=>({t:today-2*DAY-(19-i)*14*DAY,v:1.3e14})),exchange_supply:daily(today-DAY,1700,()=>2_700_000),
@@ -113,11 +114,20 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
   // Причина понижения: спрос ушёл в неблагоприятную полосу, семьи названы карточками.
   const birth=outs[3].birth;
   assert.deepEqual([birth.t,birth.candidate,birth.from_candidate,birth.note],[iso(at(1,6)),"deteriorating","transition",null]);
-  assert.deepEqual(birth.blocks,{demand:{from:0,to:-25,band_from:"neutral",band_to:"adverse"}});
+  assert.deepEqual(birth.blocks,{demand:{from:0,to:-33.33,band_from:"neutral",band_to:"adverse"}});
   assert.deepEqual(birth.families.map(f=>[f.block,f.family,f.id,f.from,f.to]),[["demand","etf","etf_regime",0,-1],["demand","stablecoins","stablecoin_regime",0,-1]]);
   assert.deepEqual(outs[2].birth,outs[1].birth,"между фиксами запись о рождении переносится");
   assert.deepEqual([outs[4].birth.candidate,outs[4].birth.from_candidate,outs[4].birth.t],["transition","deteriorating",iso(at(2,6))],"рождение кандидата повышения — на фиксе, где он появился");
   assert.deepEqual(outs[6].birth,outs[4].birth,"принятие кандидата новой записи не создаёт");
+  // Первый фикс новой ревизии движка: снимок прошлого фикса ревизии не называет (до 2.17.0) или называет другую —
+  // разница баллов объясняется правилом, а не рынком; следующий фикс — снова разницей.
+  assert.equal(metas[3].fix.engine_revision,POLICY_V3_CANDIDATE.revision);
+  for(const engine_revision of [undefined,3]){
+    const before=clone(metas[1]);before.fix.engine_revision=engine_revision;
+    const ruled=liveRegimeBirthV3({previousMeta:before,meta:metas[3],metrics:[],now:at(1,6),price:1});
+    assert.deepEqual([ruled.candidate,ruled.note,ruled.blocks,ruled.families,ruled.detectors],["deteriorating","rules",{},[],[]],"смена ревизии между фиксами — причина в правилах");
+    assert.deepEqual(optionalFieldProblemsV1("regime_birth",{strategic:ruled,tactical:null}),[]);
+  }
 }
 
 // ================= 3. Полы: ступени восстановления и согласие двух окон =================
@@ -210,7 +220,7 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
   assert.equal(liveRegimeBirthV3({previousBirth:{t:iso(at(5)),candidate:"defensive"},previousMeta:v1Meta,meta:first,metrics:METRICS,now:at(0,6,15),price:1}),null);
   // Что боевое правило читает на прогоне: настоящий расчёт движка на синтетических входах.
   const now=at(2,9),inputs=mk(now,{cand:"defensive",mvrv:8,s:{deep:19,price:"below200w"}}),live=liveInputsV3(evaluateV3Inputs({now,inputs}),iso(now));
-  assert.deepEqual([live.at,live.candidate,live.cheap,live.mvrv_percentile,live.deep_window_used,live.recovery.anchor,live.families.cycle.trend,live.families.cycle.valuation,live.bands.macro,live.bands.demand,live.closed_day],[iso(now),"defensive",false,8,true,true,-2,0,"adverse","adverse",iso(at(1)).slice(0,10)]);
+  assert.deepEqual([live.at,live.candidate,live.cheap,live.mvrv_percentile,live.deep_window_used,live.recovery.anchor,live.families.cycle.trend,live.families.cycle.valuation,live.bands.macro,live.bands.demand,live.closed_day],[iso(now),"defensive",false,8,true,true,-1,0,"adverse","adverse",iso(at(1)).slice(0,10)]);
   // Размер: поле публикуется на каждом прогоне; с карточками детекторов (выпуск 2.15.1) — до 1,6 тыс. знаков.
   assert.ok(live.mvrv_percentile_deep>10&&live.mvrv_percentile_deep<25&&JSON.stringify(live).length<1600,JSON.stringify(live).length+" знаков");
   assert.equal(liveInputsV3(null,iso(now)),null);
@@ -275,17 +285,27 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
 }
 
 
+// Сутки перекладки бирж в недельной ноге (выпуск 2.17.0): вход прочитан с правкой — качество «сниженное», цель прежняя.
+{
+  const now=at(0,6),out=drive([[at(0,3),{cand:"transition"}],[now,{cand:"transition"}]]).outs[1],args={generatedAt:iso(now),v1Decision:v1Record(now),view:out.view};
+  const clean=buildLiveDecisionV3(args),fixed=buildLiveDecisionV3({...args,degradedInputs:1});
+  assert.deepEqual([clean.quality.status,"degraded_inputs" in clean.quality,fixed.quality.status,fixed.quality.degraded_inputs],["good",false,"degraded",1]);
+  assert.deepEqual([fixed.status,fixed.target_pct,reproduceDecisionV3(fixed).ok],[clean.status,clean.target_pct,true]);
+}
+
 // ================= 8. Ревизия 2 набора (выпуск 2.16.0) =================
 {
-  // Контракт: ревизия 2, запись решения 05.12.2026, прежняя ревизия известна по хэшу и по опубликованным метаданным.
-  assert.deepEqual([POLICY_SUITE_V3.revision,POLICY_SUITE_V3.revised_at,POLICY_SUITE_V3.decision_engine_revision],[2,"2026-12-05",3]);
+  // Контракт: ревизии 2 (05.12.2026) и 3 (22.12.2026) — с записями решения; прежние известны по хэшам и опубликованным метаданным.
+  assert.deepEqual([POLICY_SUITE_V3.revision,POLICY_SUITE_V3.revised_at,POLICY_SUITE_V3.decision_engine_revision],[3,"2026-12-22",4]);
   const rec=policySuiteContractV3().revision_records;
-  assert.deepEqual(rec.map(r=>[r.revision,r.approved_by,r.approved_at]),[[2,"owner","2026-12-05"]]);
+  assert.deepEqual(rec.map(r=>[r.revision,r.approved_by,r.approved_at]),[[2,"owner","2026-12-05"],[3,"owner","2026-12-22"]]);
   assert.deepEqual(rec[0].what_changes.map(x=>x.split(":")[0]),["integrity_dispersion_confirmed","capitulation_floor_exit","oi_in_coins"]);
   assert.ok(/04\.12\.2026/.test(rec[0].basis)&&/policy_v1_frozen/.test(rec[0].unchanged),"основание — эпизод 04.12; прежние правила v1 названы неизменными");
-  const prevHash="8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab";
-  assert.deepEqual([SUPERSEDED_SUITE_HASHES_V3,POLICY_SUITE_V3.superseded_revisions[0].engine_module_sha256],[[prevHash],"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0"]);
-  assert.notEqual(POLICY_SUITE_V3.contract_sha256,prevHash);
+  assert.deepEqual(rec[1].what_changes.map(x=>x.split(":")[0]),["exchange_supply_not_voting","trend_below_200w"]);
+  assert.ok(/36,0 \/ 1,23 \/ −34 против 35,1 \/ 1,20 \/ −35/.test(rec[1].numbers)&&/policy_v1_frozen/.test(rec[1].unchanged),"числа основания и неизменность прежних правил записаны");
+  const prevHash="8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab",rev2Hash="ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28";
+  assert.deepEqual([SUPERSEDED_SUITE_HASHES_V3,POLICY_SUITE_V3.superseded_revisions.map(r=>r.engine_module_sha256)],[[prevHash,rev2Hash],["8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0","ae798b38687df30eabcd4c2aa5872f4216d9c8df932630d8bee6ee8a0075eaac"]]);
+  assert.ok(![prevHash,rev2Hash].includes(POLICY_SUITE_V3.contract_sha256));
   const contract=policySuiteContractV3();
   for(const f of ["capitulationFloorStepV3","integrityPartsV3","integrityConfirmStepV3","scoreOiQualityV3"])assert.ok(contract.engine_code[f]?.length>100,`правило ${f} входит в обязательство набора текстом`);
   // Стартовый снимок выпуска: решение прежней ревизии v3 принимается только в окне и воспроизводится нынешним правилом.
@@ -294,6 +314,11 @@ const verify=d=>{const copy={...d};delete copy.decision_hash;assert.equal(d.deci
   assert.deepEqual([acceptsSupersededSuiteV3(oldRev),acceptsSupersededSuiteV3(oldRev,{strict:true}),supersededSuiteHashV3(oldRev),reproduceDecisionV3(oldRev).ok],[true,false,prevHash,true]);
   assert.deepEqual(supersededMetadataV3(oldRev),{suite:{id:POLICY_SUITE_V3.id,contract_sha256:prevHash},policy:SUPERSEDED_PUBLISHED_V3[prevHash].policy,policy_suite:SUPERSEDED_PUBLISHED_V3[prevHash].policy_suite});
   assert.deepEqual([SUPERSEDED_PUBLISHED_V3[prevHash].policy_suite.contract_sha256,SUPERSEDED_PUBLISHED_V3[prevHash].policy.revision],[prevHash,2]);
+  // Решение ревизии 2 — то же правило доли; его снимок несёт метаданные ревизии 2 слово в слово.
+  const rev2=clone(drive([[at(0,3),{cand:"defensive"}],[at(0,6),{cand:"defensive",mvrv:8,s:{deep:8,price:"below200w"}}]]).outs[1].decision);rev2.policy_hash=rev2Hash;
+  assert.deepEqual([acceptsSupersededSuiteV3(rev2),acceptsSupersededSuiteV3(rev2,{strict:true}),supersededSuiteHashV3(rev2),reproduceDecisionV3(rev2).ok],[true,false,rev2Hash,true]);
+  const pub=supersededMetadataV3(rev2);
+  assert.deepEqual([pub.policy.revision,pub.policy_suite.revision,pub.policy_suite.contract_sha256,pub.policy_suite.superseded_revisions.map(r=>r.contract_sha256)],[3,2,rev2Hash,[prevHash]]);
   const current=drive([[at(0,3),{cand:"defensive"}]]).outs[0].decision;
   assert.deepEqual([acceptsSupersededSuiteV3(current),supersededMetadataV3(current),supersededSuiteHashV3({policy_id:POLICY_SUITE_V3.id,policy_hash:"0".repeat(64)})],[false,null,null],"боевая ревизия и чужой хэш прежними не считаются");
   assert.equal(reproduceDecisionV3({...oldRev,policy_hash:"1".repeat(64)}).reason,"unknown_suite_or_hash");

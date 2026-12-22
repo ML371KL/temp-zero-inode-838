@@ -40,7 +40,7 @@ const EMERGENCY="emergency",CHEAP_SCORE=1;
 // известным: его решения лежат в журнале, в опоре и в снимке, с которого стартует выпуск.
 export const LIVE_SUITE_ID_V3=POLICY_SUITE_V3.id;
 export const KNOWN_SUITE_HASHES=Object.freeze({[POLICY_SUITE_V1.id]:POLICY_SUITE_V1.contract_sha256,[POLICY_SUITE_V3.id]:POLICY_SUITE_V3.contract_sha256});
-// Хэши прежних ревизий боевого набора (выпуск 2.16.0: ревизия 1 от 20.11.2026). Решение такой ревизии
+// Хэши прежних ревизий боевого набора (ревизия 1 от 20.11.2026, ревизия 2 от 05.12.2026). Решение такой ревизии
 // воспроизводится нынешним правилом доли, но боевым не считается: только стартовый снимок выпуска.
 export const SUPERSEDED_SUITE_HASHES_V3=Object.freeze((POLICY_SUITE_V3.superseded_revisions||[]).map(r=>r.contract_sha256));
 const supersededV3=d=>isObject(d)&&d.policy_id===POLICY_SUITE_V3.id&&SUPERSEDED_SUITE_HASHES_V3.includes(d.policy_hash);
@@ -60,6 +60,10 @@ export const SUPERSEDED_PUBLISHED_V3=Object.freeze({
   "8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab":Object.freeze({
     policy:Object.freeze({id:"btc-decision-suite-v3-candidate",version:1,revision:2,revised:"2026-11-09",status:"live",created:"2026-10-10",base_suite:"btc-decision-suite-v1",live_suite:"btc-decision-suite-v3",live_approved_at:"2026-11-20"}),
     policy_suite:Object.freeze({id:"btc-decision-suite-v3",version:3,status:"live",approved_at:"2026-11-20",historical_recalibration:"disabled",supersedes:"btc-decision-suite-v1",decision_engine_id:"btc-decision-suite-v3-candidate",decision_engine_revision:2,engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",model_policy_id:"btc-model-policy-v1",execution_policy_id:"btc-execution-policy-v1",contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab"}),
+  }),
+  "ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28":Object.freeze({
+    policy:Object.freeze({id:"btc-decision-suite-v3-candidate",version:1,revision:3,revised:"2026-12-05",status:"live",created:"2026-10-10",base_suite:"btc-decision-suite-v1",live_suite:"btc-decision-suite-v3",live_approved_at:"2026-11-20"}),
+    policy_suite:Object.freeze({id:"btc-decision-suite-v3",version:3,revision:2,revised_at:"2026-12-05",status:"live",approved_at:"2026-11-20",historical_recalibration:"disabled",supersedes:"btc-decision-suite-v1",decision_engine_id:"btc-decision-suite-v3-candidate",decision_engine_revision:3,engine_module_sha256:"ae798b38687df30eabcd4c2aa5872f4216d9c8df932630d8bee6ee8a0075eaac",model_policy_id:"btc-model-policy-v1",execution_policy_id:"btc-execution-policy-v1",contract_sha256:"ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28",superseded_revisions:Object.freeze([Object.freeze({revision:1,approved_at:"2026-11-20",engine_revision:2,engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab",last_commit:"ed5784d45c86b19109f65f77622fe93687545e1f"})])}),
   }),
 });
 // Что обязан нести снимок с решением прежней ревизии v3: {suite:{id,contract_sha256}, policy, policy_suite}; null — не она.
@@ -96,7 +100,8 @@ function regimeTargets(floorCloses,cheap){
  */
 // integrity — результат integrityConfirmStepV3 этого прогона (ревизия 3): его счёт снимков с разбросом
 // площадок переносится в записи решения к следующему прогону; null — сборщик его не посчитал.
-export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null,integrity=null}={}){
+// degradedInputs — сколько входов правила сборщик прочитал с правкой, понижающей качество (сутки перекладки бирж).
+export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineError=null,integrity=null,degradedInputs=0}={}){
   const v=isObject(view)?view:null,policyHash=POLICY_SUITE_V3.contract_sha256;
   const state=str(v?.state),hard=state===EMERGENCY,known=hard||LIVE_REGIMES_V3.includes(state);
   const target=num(v?.target_pct),actionable=known&&target!==null&&target>=0&&target<=100;
@@ -119,11 +124,12 @@ export function buildLiveDecisionV3({generatedAt,v1Decision,view=null,engineErro
     mvrv_percentile:num(record?.mvrv_percentile),mvrv_percentile_deep:num(record?.mvrv_percentile_deep),deep_window_used:typeof record?.deep_window_used==="boolean"?record.deep_window_used:null,
     recovery_state:str(record?.recovery?.state),macro_shock_state:str(record?.macro_shock_state),
   };
-  const q=v1Decision?.quality||{},coverageOk=q.critical_coverage_ok===true;
+  const q=v1Decision?.quality||{},coverageOk=q.critical_coverage_ok===true,degraded=Math.max(0,Number(degradedInputs)||0);
   const quality={
-    status:!coverageOk||!actionable?"paused":(Number(q.stale_or_partial_sources)||0)||(Number(q.quality_affecting_revision_alerts)||0)?"degraded":"good",
+    status:!coverageOk||!actionable?"paused":(Number(q.stale_or_partial_sources)||0)||(Number(q.quality_affecting_revision_alerts)||0)||degraded?"degraded":"good",
     critical_coverage_ok:coverageOk,stale_or_partial_sources:Number(q.stale_or_partial_sources)||0,revision_alerts:Number(q.revision_alerts)||0,
     quality_affecting_revision_alerts:Number(q.quality_affecting_revision_alerts)||0,audit_revision_alerts:Number(q.audit_revision_alerts)||0,
+    ...(degraded?{degraded_inputs:degraded}:{}),
   };
   // Хэш входов: то, что прочитал движок на фиксе, плюс обязательства прежней записи (её input_hash
   // покрывает баллы всех карточек и винтажи источников этого прогона).
@@ -181,8 +187,13 @@ export function fixSnapshotV3(calc,view){
     recovery_state:str(calc.recovery?.state),macro_shock_state:str(calc.macro_shock_state),
     mvrv_percentile:round(calc.record?.mvrv_percentile),mvrv_percentile_deep:round(calc.record?.mvrv_percentile_deep),
     floor_closes:Number.isInteger(view?.floor?.closes)?view.floor.closes:0,cheap:calc.valuation?.cheap===true,
+    // Какой ревизией движка посчитан фикс: разница баллов двух ревизий — правило, а не рынок (выпуск 2.17.0).
+    engine_revision:POLICY_V3_CANDIDATE.revision,
   };
 }
+// Снимки фиксов до выпуска 2.17.0 ревизии не называли — это ревизия 3 движка.
+const ENGINE_REVISION_BEFORE_2170=3;
+const sameRules=(a,b)=>(num(a?.engine_revision)??ENGINE_REVISION_BEFORE_2170)===(num(b?.engine_revision)??ENGINE_REVISION_BEFORE_2170);
 
 // Снимок фикса из записи движка (вид линии, поле inputs) — неполный: без баллов семей, которые
 // движок берёт готовыми. Отмечен partial.
@@ -300,7 +311,7 @@ export function liveInputsV3(calc,at,{integrity=null}={}){
   const snapshot=fixSnapshotV3(calc,null);
   if(!snapshot)return null;
   const cards=liveDetectorCardsV3(calc),integrityCard=liveIntegrityCardV3(integrity);
-  const{floor_closes,recovery_state,...rest}=snapshot;
+  const{floor_closes,recovery_state,engine_revision,...rest}=snapshot;
   return{
     at:str(at),...rest,bands:Object.fromEntries(Object.entries(snapshot.blocks).map(([k,v])=>[k,BAND(v)])),candidate:str(calc.candidate),
     recovery:{state:recovery_state,anchor:calc.recovery?.anchor===true,supports:num(calc.recovery?.supports)},
@@ -327,11 +338,15 @@ export function liveRegimeBirthV3({previousBirth=null,previousMeta=null,meta,met
   const t=now instanceof Date?now.getTime():typeof now==="string"?Date.parse(now):now;
   const carried=isObject(previousBirth)&&previousBirth.candidate===meta.candidate&&!(Date.parse(previousBirth.t)>t)?previousBirth:null;
   if(!changed)return carried;
+  // Первый фикс новой ревизии: баллы двух фиксов посчитаны разными правилами, и причиной названо правило.
+  if(prev.fix&&meta.fix&&!sameRules(prev.fix,meta.fix))return{t:iso(now),candidate:meta.candidate,from_candidate:prev.candidate,price:num(price),blocks:{},families:[],detectors:[],note:"rules"};
   const diff=fixDiffV3(prev.fix,meta.fix,metrics),blocks={};
   for(const key of Object.keys(meta.fix?.blocks||{})){
     const from=prev.fix?.blocks?.[key],to=meta.fix.blocks[key];
     // Как в buildRegimeBirthV1: блок записывается при любой смене балла; полосы — для текста причины.
     if(isNum(from)&&isNum(to)&&from!==to)blocks[key]={from,to,band_from:BAND(from),band_to:BAND(to)};
   }
-  return{t:iso(now),candidate:meta.candidate,from_candidate:prev.candidate,price:num(price),blocks,families:(diff?.families||[]).slice(0,8),detectors:diff?.detectors||[],note:diff?null:"no_previous_fix"};
+  // Семья без голоса (ревизия 3 набора: биржевое предложение) полосу блока не сдвигает и причиной смены режима не бывает.
+  const voting=(diff?.families||[]).filter(f=>!POLICY_V3_CANDIDATE.scoring.non_voting_families.includes(f.family));
+  return{t:iso(now),candidate:meta.candidate,from_candidate:prev.candidate,price:num(price),blocks,families:voting.slice(0,8),detectors:diff?.detectors||[],note:diff?null:"no_previous_fix"};
 }

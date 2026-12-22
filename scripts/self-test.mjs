@@ -4,6 +4,7 @@ import { policySuiteMetadataV1, POLICY_SUITE_V1 } from "../docs/policy-suite-v1.
 import { POLICY_SUITE_V3, policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { monitorRetentionLimitsV1, policySuiteDigestV1, sha256 } from "./forward-monitor-v1.mjs";
 import { acceptsSupersededSuiteV3, liveAllocationMetadataV3, policySuiteDigestV3, reproduceDecisionV3, supersededMetadataV3 } from "./live-decision-v3.mjs";
+import { calendarGapsV1 } from "./outlook-v1.mjs";
 import { PUBLIC_SNAPSHOT_MAX_BYTES, optionalSnapshotProblemsV1, optionalSnapshotBytesV1, publicSnapshotAtLimitsV1, publicSnapshotAtLimitsWarningV1 } from "./public-snapshot-contract.mjs";
 
 const path=process.env.OUT||"docs/snapshot.json";
@@ -201,6 +202,12 @@ for(const [k,state] of Object.entries(s.sources||{})){
   }
 }
 
+// КАЛЕНДАРЬ СОБЫТИЙ (выпуск 2.17.0) кончается сам собой: ряд, у которого впереди меньше 45 суток, — предупреждение
+// «допишите даты», а не отказ. Проверка стоит перед сбором: 09.12.2026 тест с календарной датой остановил публикацию.
+try{
+  const gaps=calendarGapsV1(JSON.parse(readFileSync(new URL("./market-events-v1.json",import.meta.url),"utf8")),Date.now());
+  for(const g of gaps)warn.push(`event calendar is running out: ${g.key} (${g.title}) — last date ${g.last??"none"}; extend scripts/market-events-v1.json`);
+}catch(error){warn.push(`event calendar unreadable: ${String(error?.message||error).slice(0,120)}`);}
 
 // НЕОБЯЗАТЕЛЬНЫЕ ПОЛЯ (правки аудита 10.10.2026): regime_birth, tick_diff, valuation_levels,
 // data_warnings, diagnostics, sources.etf.legs. Их может не быть вовсе — снимок прежней формы обязан

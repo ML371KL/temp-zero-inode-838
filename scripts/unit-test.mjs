@@ -78,6 +78,7 @@ const ok=(x,msg)=>{if(!x)fail.push(msg)};
   ok(!("regime_targets_pct" in compact.decision),"history compaction removes repeated target ladder");
   eq(compact.decision.decision_hash,"decision","history compaction preserves decision hash");
   eq(compact.decision.target_pct,20,"history compaction preserves target");
+  eq(compactHistoryEntryV1({t:legacy.t,decision:{target_pct:5,quality:{status:"degraded",stale_or_partial_sources:3}}}).decision.quality,{status:"degraded"},"из качества в строке истории — только статус");
   eq(compact.raw.oi_usd,123,"history compaction preserves internal market history");
   ok("policy_id" in legacy.decision,"history compaction does not mutate its input");
 
@@ -415,7 +416,7 @@ for(const [id,cfg] of Object.entries(FRED_SERIES)){
     }
     // Бюджет истории — остаток: кап минус запас стража минус всё остальное на пределах (вывод — в
     // public-snapshot-contract.mjs). Менять только вместе с пересчётом «все лимиты разом».
-    eq(HISTORY_BYTE_BUDGET,700_000,"бюджет истории — по выводу выпуска 2.15.0");
+    eq(HISTORY_BYTE_BUDGET,655_000,"бюджет истории — по выводу выпуска 2.17.0");
     eq(REVISION_ALERT_LIMIT,40,"буфер пересмотров источников — 40 записей");
   }
 }
@@ -714,7 +715,7 @@ ok(ETF_BLOCK_MIRRORS[0].url.includes("theblock.co"),"канонический ch
   ok(plausibleHistoryRecord(recH({t:"2020-01-01T12:00:00.000Z",price:7200}),refP),"без эталона на день запись проходит по остальным признакам");
   const collectorSrc=readFileSync(new URL("./fetch-snapshot.mjs",import.meta.url),"utf8");
   const sanRegion=collectorSrc.slice(collectorSrc.indexOf("САНАЦИЯ ПЕРЕНОСИМОЙ ИСТОРИИ"),collectorSrc.indexOf("buildMetrics(),blocks"));
-  ok(/previous\.history=previous\.history\.filter\(h=>plausibleHistoryRecord\(h,priceByDay\)\)/.test(sanRegion),"санитайзер обязан применяться к previous.history ДО первого потребителя");
+  ok(/previous\.history=backfillVenueOiV1\(previous\.history\.filter\(h=>plausibleHistoryRecord\(h,priceByDay\)\)/.test(sanRegion),"санитайзер обязан применяться к previous.history ДО первого потребителя");
   ok(/series\(data\("market"\)\?\.price/.test(sanRegion),"эталон обязан браться из независимого дневного ряда цены");
 }
 
@@ -1471,7 +1472,7 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
   // Бюджет размера: поле, раздувшееся сверх потолка, не публикуется.
   const fat={families:Array.from({length:400},(_,i)=>({block:"demand",family:"etf",id:`m${i}`,name:"х".repeat(40),from:0,to:1})),detectors:[]};
   ok(/байт при бюджете/.test(bad(optionalFieldProblemsV1("tick_diff",fat))),"поле сверх бюджета размера отвергается");
-  ok(Object.values(OPTIONAL_FIELD_MAX_BYTES).reduce((a,b)=>a+b,0)<=40_000,"сумма потолков необязательных полей — не больше 40 КБ из 3 МБ публичного снимка");
+  ok(Object.values(OPTIONAL_FIELD_MAX_BYTES).reduce((a,b)=>a+b,0)<=50_000,"сумма потолков необязательных полей — не больше 50 КБ из 3 МБ публичного снимка");
   const sized=optionalSnapshotBytesV1({regime_birth:null,tick_diff:{families:[],detectors:[]},data_warnings:[],sources:{etf:{legs:[{name:"The Block",state:"ok"}]}}});
   ok(sized.total===sized.regime_birth+sized.tick_diff+sized.data_warnings+sized.etf_legs&&sized.total>0,"учёт размера складывается из полей, которые есть в снимке");
 }
@@ -1551,5 +1552,6 @@ assert.equal(validObservationAge({observed_at:new Date(Date.now()-2*3600000).toI
 
 // Выпуск 2.16.0: слои данных новой версии (сверка дневных свечей, OI в монетах, нога эмитентов ETF).
 await import("./release-2160-test.mjs");
+await import("./release-2170-test.mjs");
 
 console.log("Unit tests OK");

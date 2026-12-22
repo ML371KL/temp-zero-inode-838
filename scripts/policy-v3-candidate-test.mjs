@@ -116,7 +116,7 @@ const targets = (variants, keys = LINE_KEYS) => keys.map(k => variants[k].target
   assert.equal(C.status, "shadow_candidate", "кандидат — тень, а не живое решение");
   assert.equal(C.created, "2026-10-10");
   assert.equal(C.base_suite, POLICY_SUITE_V1.id);
-  assert.deepEqual(REAL.policyV3CandidateMetadata(), { id: C.id, version: 1, revision: 3, revised: "2026-12-05", status: "shadow_candidate", created: "2026-10-10", base_suite: POLICY_SUITE_V1.id });
+  assert.deepEqual(REAL.policyV3CandidateMetadata(), { id: C.id, version: 1, revision: 4, revised: "2026-12-22", status: "shadow_candidate", created: "2026-10-10", base_suite: POLICY_SUITE_V1.id });
   // Ревизия 3 (05.12.2026): выход пола капитуляции, подтверждение аварии по разбросу, OI в монетах.
   assert.equal(C.capitulation_floor_exit_fixes, 3);
   assert.deepEqual(C.integrity_confirmation, { dispersion_confirm_snapshots: 2, min_span_minutes: 10, depeg_immediate: true });
@@ -131,7 +131,9 @@ const targets = (variants, keys = LINE_KEYS) => keys.map(k => variants[k].target
   assert.equal(C.capitulation_floor_pct, POLICY_V1.allocation_overlays.capitulation_floor_pct);
   assert.equal(C.scoring.valuation.cheap_max_percentile, POLICY_V1.allocation_overlays.capitulation_max_mvrv_percentile);
   assert.deepEqual(C.daily_fix, { hour_utc: 6, confirm_fixes_down: 1, confirm_fixes_up: 2, missed_day_resets_streaks: true });
-  assert.deepEqual(C.scoring.non_voting_families, [], "у кандидата голосуют все семьи v1");
+  // Ревизия 4 (22.12.2026): биржи не голосуют в «Спросе», ниже 200-недельной средней — −1.
+  assert.deepEqual([C.scoring.non_voting_families, C.scoring.trend.below_200w_score], [["exchange_supply"], -1]);
+  assert.deepEqual(C.decision_record.changes.filter(x => x.revision_4).map(x => x.id), ["exchange_supply_not_voting", "trend_below_200w"], "оба изменения ревизии 4 записаны с числами");
   assert.deepEqual(C.lines.v1_no_cftc.excluded_families, ["institutional"], "без голоса CFTC живёт только линия атрибуции");
   assert.deepEqual(C.scoring.removed_rules, ["euphoria_safety_cap", "distribution_detector"]);
   assert.deepEqual([C.scoring.valuation.deep_min_points, C.scoring.valuation.deep_max_age_days], [2000, 5]);
@@ -144,9 +146,10 @@ const targets = (variants, keys = LINE_KEYS) => keys.map(k => variants[k].target
   assert.doesNotMatch(JSON.stringify(a), /sharpe/i, "разрыв Sharpe в критерии не входит: на 90 днях его шум 0,19");
   assert.ok(JSON.stringify(a).length < 1200, "критерии публикуются в каждом снимке — блок обязан оставаться коротким");
   assert.deepEqual(Object.keys(C.decision_record.acceptance_definitions), ["shadow_days", "divergence_episodes", "timing_pp", "max_drawdown_worse_pp", "net_return_gap_pp"]);
-  assert.deepEqual(C.decision_record.changes.map(x => x.id), ["daily_fix", "network_30d_means", "exchange_flow_from_reserve", "valuation_two_windows", "trend_closed_day", "floor_graduated", "dead_rules_removed", "integrity_dispersion_confirmed", "capitulation_floor_exit", "oi_in_coins"]);
+  assert.deepEqual(C.decision_record.changes.map(x => x.id), ["daily_fix", "network_30d_means", "exchange_flow_from_reserve", "valuation_two_windows", "trend_closed_day", "floor_graduated", "dead_rules_removed", "integrity_dispersion_confirmed", "capitulation_floor_exit", "oi_in_coins", "exchange_supply_not_voting", "trend_below_200w"]);
   for (const change of C.decision_record.changes) for (const field of ["v1", "v3", "why", "numbers"]) assert.ok(change[field].length > 10 && !change[field].includes("<<"), `изменение ${change.id}: поле ${field}`);
-  for (const change of C.decision_record.changes.slice(-3)) assert.ok(/^05\.12\.2026, решение владельца/.test(change.revision_3) && /[0-9]/.test(change.numbers), `ревизия 3: ${change.id} записана с датой, решением и числами`);
+  for (const change of C.decision_record.changes.slice(7, 10)) assert.ok(/^05\.12\.2026, решение владельца/.test(change.revision_3) && /[0-9]/.test(change.numbers), `ревизия 3: ${change.id} записана с датой, решением и числами`);
+  for (const x of C.decision_record.changes.slice(10)) assert.ok(x.revision_4?.startsWith("22.12.2026") && /решение владельца/.test(x.revision_4) && /[0-9]/.test(x.numbers), `ревизия 4: ${x.id} записана с датой, решением и числами`);
   assert.deepEqual(C.decision_record.rejected.map(x => x.id), ["cftc_not_voting", "floor_carry_after_anchor", "strictly_positive_leg", "downgrade_anchor_on_macro", "sharpe_gap_criterion"]);
   for (const item of C.decision_record.rejected) assert.ok(/\d/.test(item.numbers) && item.outcome.length > 10, `отклонённое ${item.id} записано с числами`);
   assert.ok(C.decision_record.expectation.length > 50, "ожидание от кандидата записано словами, до форварда");
@@ -502,7 +505,7 @@ checks.deepWindowGuards = m => {
 // 3.4. Тренд: по последнему закрытому дню, пороги v1.
 checks.trendClosedDay = m => {
   const now = at(10, 6), today = at(10);
-  for (const [shape, score] of [["up", 2], ["mixed", 0], ["below", -1], ["below200w", -2]]) {
+  for (const [shape, score] of [["up", 2], ["mixed", 0], ["below", -1], ["below200w", -1]]) {
     const closed = seriesFor(now, { price: shape }).price_daily.slice(0, -1), expected = m.scoreTrendV3({ priceDaily: closed, now });
     assert.equal(expected.score, score, `форма ряда ${shape}`);
     assert.deepEqual([expected.closed_at, expected.close], [today - DAY, closed.at(-1).v]);
@@ -517,12 +520,12 @@ checks.trendClosedDay = m => {
   // Свеча становится закрытой ровно в полночь следующих суток.
   assert.equal(m.scoreTrendV3({ priceDaily: below, now: today + DAY - 1 }).closed_at, today - DAY);
   assert.deepEqual([m.scoreTrendV3({ priceDaily: below, now: today + DAY }).closed_at, m.scoreTrendV3({ priceDaily: below, now: today + DAY }).score], [today, 2]);
-  // Средние — по точкам закрытых дней; короче 200 дней тренда нет, короче 1 400 — нет ступени −2.
+  // Средние — по точкам закрытых дней; короче 200 дней тренда нет, с 1 400 публикуется 200-недельная (балл ниже неё — тоже −1, ревизия 4).
   const closedBelow = seriesFor(now, { price: "below200w" }).price_daily.slice(0, -1);
   assert.deepEqual([m.scoreTrendV3({ priceDaily: closedBelow.slice(-199), now }).score, m.scoreTrendV3({ priceDaily: closedBelow.slice(-199), now }).reason], [null, "price_short"]);
   assert.equal(m.scoreTrendV3({ priceDaily: closedBelow.slice(-200), now }).score, -1);
-  assert.equal(m.scoreTrendV3({ priceDaily: closedBelow.slice(-1399), now }).score, -1);
-  assert.equal(m.scoreTrendV3({ priceDaily: closedBelow.slice(-1400), now }).score, -2);
+  const w1399 = m.scoreTrendV3({ priceDaily: closedBelow.slice(-1399), now }), w1400 = m.scoreTrendV3({ priceDaily: closedBelow.slice(-1400), now });
+  assert.deepEqual([w1399.score, w1399.ma_200w, w1400.score, w1400.ma_200w > w1400.close], [-1, null, -1, true]);
   assert.equal(m.scoreTrendV3({ priceDaily: closedBelow, now: today + 3 * DAY + 1 }).reason, "price_stale");
   assert.equal(m.scoreTrendV3({ priceDaily: [], now }).reason, "price_missing");
   assert.equal(m.scoreTrendV3({ priceDaily: [{ t: today, v: 90_000 }], now }).reason, "price_missing", "одна незакрытая свеча — это ещё не ряд");
@@ -807,10 +810,25 @@ checks.twoWindowsInEngine = m => {
   assert.deepEqual([pricey.policy_v3_shadow.candidate, pricey.policy_v3_shadow.target_pct, pricey.policy_v3_shadow.inputs.families.valuation.v3], ["transition", 45, -1], "дорогая сторона — по одному окну, как в v1");
 };
 
+// 5.4а. Ревизия 4: балл бирж блок «Спрос» не двигает, но подтверждением восстановления остаётся.
+checks.exchangeSupplyConfirmsOnly = m => {
+  const now = at(0, 6), reserve = slope => daily(at(-1), 1700, (i, n) => 2_700_000 + slope * Math.max(0, i - (n - 100)) * 5_000);
+  const read = (slope, o = {}) => m.evaluateV3Inputs({ now, inputs: mk(now, { cand: "deteriorating", mvrv: 8, families: familiesOf("deteriorating", { demand: { etf: -1, stablecoins: -1, ...o.demand } }), s: { deep: 8, price: "below200w", reserve: reserve(slope) } }) });
+  const out = read(-1), into = read(1);
+  assert.deepEqual([out.families.demand.exchange_supply > 0, into.families.demand.exchange_supply < 0], [true, true], "фикстура: отток — балл «за», приток — «против»");
+  assert.deepEqual([out.record.blocks.demand, into.record.blocks.demand, out.record.families.exchange_supply.v3 > 0], [-33.33, -33.33, true], "блок — среднее ETF, стейблкоинов и CFTC; балл бирж публикуется");
+  assert.deepEqual([out.recovery.supports, into.recovery.supports], [1, 0], "подтверждение восстановления от бирж остаётся");
+  const etf = read(-1, { demand: { etf: 0 } });
+  assert.deepEqual([etf.recovery.state, read(1, { demand: { etf: 0 } }).recovery.state], ["good", "watch"], "ETF и биржи вместе — восстановление подтверждено");
+  // Обязательную группу «стейблкоины или биржи» закрывают только стейблкоины.
+  const noStable = m.evaluateV3Inputs({ now, inputs: mk(now, { cand: "transition", families: familiesOf("transition", { demand: { stablecoins: null } }) }) });
+  assert.deepEqual([noStable.critical_ok, noStable.candidate], [false, "insufficient"], "без стейблкоинов фикс откладывается");
+};
+
 // 5.4. CFTC голосует у кандидата, как в v1, и не голосует только у линии v1_no_cftc.
 checks.cftcVotesInCandidateOnly = m => {
   const exclude = m.POLICY_V3_CANDIDATE.lines.v1_no_cftc.excluded_families;
-  assert.deepEqual([[...m.POLICY_V3_CANDIDATE.scoring.non_voting_families], [...exclude]], [[], ["institutional"]]);
+  assert.deepEqual([[...m.POLICY_V3_CANDIDATE.scoring.non_voting_families], [...exclude]], [["exchange_supply"], ["institutional"]]);
   const bear = familiesOf("transition", { demand: { etf: -0.5, stablecoins: -0.5, institutional: -1 } }), bull = familiesOf("transition", { demand: { etf: 0.5, stablecoins: 0.5, institutional: 1 } });
   const gate = (families, ex) => m.strategicCandidateV1Port({ families, criticalOk: true, macroShockState: "calm", distributionState: "calm", recoveryState: "calm", exclude: ex });
   assert.deepEqual([gate(bear, []), gate(bear, exclude)], ["deteriorating", "transition"], "−1 от CFTC доводил спрос до −25; без него −16,7");
@@ -818,11 +836,11 @@ checks.cftcVotesInCandidateOnly = m => {
   assert.deepEqual([m.blockScoresV1Port(bear).demand, m.blockScoresV1Port(bear, exclude).demand], [-25, (-1 / 3) / 2 * 100]);
   const { outs } = drive(m, [[at(0, 6), { cand: "deteriorating", families: bear }], [at(1, 6), { cand: "deteriorating", families: bear }], [at(2, 6), { cand: "deteriorating", families: bear }]]);
   assert.deepEqual(outs.map(v => v.v1_daily_close.target_pct), [20, 20, 20]);
-  assert.deepEqual(outs.map(v => v.policy_v3_shadow.target_pct), [20, 20, 20], "кандидат считает голос CFTC, как v1: спрос −25, режим «ухудшается»");
-  assert.deepEqual([outs[1].policy_v3_shadow.candidate, outs[1].policy_v3_shadow.inputs.blocks.demand, "institutional" in outs[1].policy_v3_shadow.inputs.families], ["deteriorating", -25, false], "семья, счёт которой кандидат не меняет, в сверке «v3 против v1» не числится");
+  assert.deepEqual(outs.map(v => v.policy_v3_shadow.target_pct), [20, 20, 20], "кандидат считает голос CFTC, как v1: спрос −33,3, режим «ухудшается»");
+  assert.deepEqual([outs[1].policy_v3_shadow.candidate, outs[1].policy_v3_shadow.inputs.blocks.demand, "institutional" in outs[1].policy_v3_shadow.inputs.families], ["deteriorating", -33.33, false], "семья, счёт которой кандидат не меняет, в сверке «v3 против v1» не числится");
   // Положительный голос: у кандидата и у v1 спрос +25 и «конструктивный» кандидат режима, у линии без CFTC — +16,7 и «переходный».
   const up = drive(m, [[at(0, 6), { cand: "constructive", state: "transition", families: bull }], [at(1, 6), { cand: "constructive", state: "transition", families: bull }]]).outs;
-  assert.deepEqual([up[1].policy_v3_shadow.candidate, up[1].policy_v3_shadow.inputs.blocks.demand, up[1].v1_no_cftc.candidate, up[1].v1_no_cftc.demand_block], ["constructive", 25, "transition", 16.67]);
+  assert.deepEqual([up[1].policy_v3_shadow.candidate, up[1].policy_v3_shadow.inputs.blocks.demand, up[1].v1_no_cftc.candidate, up[1].v1_no_cftc.demand_block], ["constructive", 33.33, "transition", 16.67]);
   assert.deepEqual(outs.map(v => [v.v1_no_cftc.candidate, v.v1_no_cftc.demand_block]), [["transition", -16.67], ["transition", -16.67], ["transition", -16.67]]);
   // Семьи CFTC нет вовсе (источник лёг): блок по-прежнему среднее имеющихся.
   const missing = familiesOf("deteriorating", { demand: { institutional: null } });
@@ -928,7 +946,7 @@ checks.publishedShape = m => {
   assert.deepEqual(Object.keys(v3), ["target_pct", "base_target_pct", "state", "candidate", "fix_at", "next_fix_at", "floor", "capitulation", "binding_overlays", "pending", "inputs", "reason_codes"]);
   assert.deepEqual(v3.capitulation, { active: false, clear_fixes: 0, need: 3 });
   assert.deepEqual(Object.keys(v3.inputs), ["blocks", "bands", "families", "mvrv_percentile", "mvrv_percentile_deep", "deep_window_used", "deep_points", "recovery", "macro_shock_state", "critical_ok", "observed", "observed_at", "notes"]);
-  assert.deepEqual(v3.inputs.blocks, { macro: -50, demand: -25, cycle: 20 });
+  assert.deepEqual(v3.inputs.blocks, { macro: -50, demand: -33.33, cycle: 20 });
   assert.deepEqual(v3.inputs.bands, { macro: "adverse", demand: "adverse", cycle: "supportive" });
   assert.deepEqual(Object.keys(v3.inputs.families), ["network", "exchange_supply", "valuation", "trend"]);
   assert.deepEqual(v3.inputs.families.network, { v3: 0, v1: 0, hashrate_30d_change_pct: 0, difficulty_90d_change_pct: 0 });
@@ -1203,7 +1221,10 @@ const SOURCE = readFileSync(new URL("../docs/policy-v3-candidate.mjs", import.me
     ["аварийный режим не обнуляет цель (линия v1)", "target_pct: inp.hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,", "target_pct: blind ? null : st.tg,", 1, ["emergencyImmediate"]],
     ["аварийный режим не обнуляет цель (кандидат)", "target_pct: hard ? POLICY_V1.ladder.emergency : blind ? null : st.tg,", "target_pct: blind ? null : st.tg,", 1, ["emergencyImmediate", "emergencyV3Confirmed"]],
     ["фикс во время аварии", "if (clock.due && inp.hard) tact = \"fix_deferred\";\n    else if (clock.due && !REGIMES.includes(inp.v1.candidate)) {", "if (clock.due && !REGIMES.includes(inp.v1.candidate)) {", 1, ["emergencyImmediate"]],
-    ["кандидат перестал считать голос CFTC", "non_voting_families: [],", "non_voting_families: [\"institutional\"],", 1, ["cftcVotesInCandidateOnly"]],
+    ["кандидат перестал считать голос CFTC", "non_voting_families: [\"exchange_supply\"],", "non_voting_families: [\"exchange_supply\", \"institutional\"],", 1, ["cftcVotesInCandidateOnly"]],
+    ["биржи снова голосуют в «Спросе»", "non_voting_families: [\"exchange_supply\"],", "non_voting_families: [],", 1, ["exchangeSupplyConfirmsOnly", "cftcVotesInCandidateOnly"]],
+    ["биржи выпали из подтверждений восстановления", "etf: families.demand.etf, exchangeSupply: exchange.score });", "etf: families.demand.etf, exchangeSupply: null });", 1, ["exchangeSupplyConfirmsOnly"]],
+    ["ниже 200-недельной снова −2", "below_200w_score: -1 },", "below_200w_score: -2 },", 1, ["trendClosedDay"]],
     ["линия v1_no_cftc считает голос CFTC", "excluded_families: [\"institutional\"] },", "excluded_families: [] },", 1, ["cftcVotesInCandidateOnly"]],
     ["кандидат теряет балл семьи CFTC", "exchange_supply: exchange.score, institutional: v1.demand.institutional },", "exchange_supply: exchange.score, institutional: null },", 1, ["cftcVotesInCandidateOnly"]],
     ["хешрейт точка к точке", "hashrate_mean_days: 30, lookback_days: 90, min_points_in_window: 20,", "hashrate_mean_days: 1, lookback_days: 90, min_points_in_window: 1,", 1, ["hashrateSmoothed"]],

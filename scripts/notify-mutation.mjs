@@ -214,12 +214,21 @@ const MUTATIONS = [
   { id: "4-drift-смена-метода-без-новой-базы", find: "  shownSeen = seedShown(shownSeen, panel, now, prev?.indicators);", put: "  shownSeen = seedShown(shownSeen, panel, now);",
     guard: /смена метода у суточной карточки — не скачок показателя/ },
   // 13.12.2026: смена метода у голосующей карточки (сутки переезда бирж) и граница с уходом на резерв.
-  { id: "4-смена-метода-только-у-drift", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));",
+  { id: "4-смена-метода-только-у-drift", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !ownProviderSwitch(was, i)));",
     put: "    const methodMoved = !!(dict.drift && was?.source && i.source && was.source !== i.source);",
     guard: /переезд бирж: смена метода у голосующей карточки/ },
-  { id: "4-резервный-поставщик-как-смена-метода", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));",
+  { id: "4-резервный-поставщик-как-смена-метода", find: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !ownProviderSwitch(was, i)));",
     put: "    const methodMoved = !!(was?.source && i.source && was.source !== i.source);",
     guard: /уход на резервного поставщика со сменой подписи/ },
+  // Выпуск 2.17.0: чужой поставщик и ревизия набора правил.
+  { id: "4-чужой-поставщик-отменяет-смену-метода", find: "(dict.drift || !ownProviderSwitch(was, i)));", put: "(dict.drift || !providerSwitch));",
+    guard: /смена метода в такт, где сменился чужой поставщик/ },
+  { id: "8-ревизия-молча", find: "    if (revised) out.push(revised);", put: "",
+    guard: /ревизия набора правил: одно служебное сообщение/ },
+  { id: "8-ревизия-на-каждом-такте", find: "  if (!(eng.revision > was)) return null;", put: "  if (!(eng.revision >= was)) return null;",
+    guard: /ревизия набора правил: одно служебное сообщение/ },
+  { id: "8-ревизия-без-номера-в-состоянии", find: "    revision: finite(asObject(snap.policy_suite)?.revision) ? snap.policy_suite.revision : null,", put: "    revision: null,",
+    guard: /ревизия набора правил: одно служебное сообщение/ },
   // --- п. 5–10 ---
   { id: "5-порог-пересчёта-с-границей-масштаба", find: "    if ((Math.abs(newV - oldV) / top) * 100 < REVISION_MIN_PCT) { out.dust++; continue; }", put: "    if ((Math.abs(newV - oldV) / scale) * 100 < REVISION_MIN_PCT) { out.dust++; continue; }",
     guard: /порог пересчёта считается от величины точки и у ряда с малыми числами/ },

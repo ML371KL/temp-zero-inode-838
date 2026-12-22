@@ -23,6 +23,7 @@ import { riskOffConfirmationDeferredV2 } from "../docs/policy-v2-candidate.mjs";
 import { policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE, evaluateV3Inputs, integrityConfirmStepV3, integrityPartsV3, mvrvDeepPercentileV3, scoreOiQualityV3 } from "../docs/policy-v3-candidate.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
+import { buildImpliedV1, buildOutlookV1, expiryInterest, failedOutlookV1, floorExitProjectionV1, upcomingEventsV1 } from "./outlook-v1.mjs";
 import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3, liveRegimeBirthV3, liveRegimeMetaV3 } from "./live-decision-v3.mjs";
 
 // Одноразовый графт-пакет восстановления форвард-монитора (инцидент 2026-07-21): криптографически
@@ -31,9 +32,12 @@ import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3,
 // по started_at). Отсутствие файла — штатный режим без графта.
 let MONITOR_GRAFT_V1=null;
 try{MONITOR_GRAFT_V1=JSON.parse(readFileSync(new URL("../docs/monitor-graft-v1.json",import.meta.url),"utf8"));}catch{}
+// Календарь событий (выпуск 2.17.0). Файла нет или он испорчен — строка событий только из экспираций опционов.
+let MARKET_EVENTS_V1=null;
+try{MARKET_EVENTS_V1=JSON.parse(readFileSync(new URL("./market-events-v1.json",import.meta.url),"utf8"));}catch{}
 import { boundedPublicHistoryV1, compactHistoryEntryV1, publicHistoryEntryV1, optionalFieldProblemsV1, HISTORY_HOURLY_DAYS, HISTORY_RETENTION_DAYS } from "./public-snapshot-contract.mjs";
 
-const VERSION = "2.16.0";
+const VERSION = "2.17.0";
 // Risk-on regime upgrades must persist this long before the headline changes; risk-off stays fast.
 // Rationale (walk-forward reconstruction 2019-2026): the median regime dwell was 3 days and the
 // headline flipped ~57 times/year. An asymmetric hold cuts flip-flop ~3x while keeping crash exits
@@ -68,6 +72,7 @@ const SOURCE_URLS = {
   cftc: "https://publicreporting.cftc.gov/Commitments-of-Traders/TFF-Futures-Only/gpe5-46if",
   deribit: "https://docs.deribit.com/",
   bybit: "https://bybit-exchange.github.io/docs/v5/market/tickers",
+  binance_futures: "https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Open-Interest",
   okx: "https://www.okx.com/docs-v5/en/",
   hyperliquid: "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint",
   coinbase: "https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker",
@@ -85,7 +90,7 @@ const SOURCE_URLS = {
   btcetfdata: "https://btcetfdata.com/api",
 };
 const SOURCE_URL_GROUPS = {
-  derivatives: [SOURCE_URLS.deribit, SOURCE_URLS.kraken_futures, SOURCE_URLS.okx, SOURCE_URLS.hyperliquid],
+  derivatives: [SOURCE_URLS.deribit, SOURCE_URLS.binance_futures, SOURCE_URLS.bybit, SOURCE_URLS.okx, SOURCE_URLS.hyperliquid, SOURCE_URLS.kraken_futures],
   spot: [SOURCE_URLS.coinbase, SOURCE_URLS.kraken, SOURCE_URLS.bitstamp, SOURCE_URLS.gemini, SOURCE_URLS.okx],
 };
 // Venues are grouped by quote currency. USD and USDT are never mixed. Each group carries
@@ -1176,6 +1181,15 @@ async function fetchBlockchainOnchain(){
   const mvrvSource=data.MVRV.length?(reuseMvrv?(prevPacket?.mvrv_source??"bitcoin-data.com"):"bitview.space"):null;
   return{data,observed_at:q.observed_at,mvrv_fetched_at:mvrvFetchedAt,mvrv_tried_at:mvrvTriedAt,mvrv_source:mvrvSource,source:"Blockchain.com · bitview.space",source_url:SOURCE_URLS.blockchain,source_urls:[SOURCE_URLS.blockchain,SOURCE_URLS.bitview],partial:errors.length>0,errors};}
 
+// Синтетическая книга опционов: логнормальная с улыбкой, две экспирации — через 35 и 95 дней.
+function mockOptionsView(price){
+  const months=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"],options=[];
+  for(const days of [35,95]){
+    const d=new Date(NOW+days*DAY),name=`BTC-${d.getUTCDate()}${months[d.getUTCMonth()]}${String(d.getUTCFullYear()).slice(2)}`;
+    for(let k=6;k<=40;k++){const strike=Math.round(price*k/20/500)*500;for(const type of ["P","C"])options.push({instrument_name:`${name}-${strike}-${type}`,mark_iv:58+30*Math.log(strike/price)**2,underlying_price:price*1.005,open_interest:900});}
+  }
+  return optionsViewV1(options);
+}
 function mockWalk(days,start,drift,vol,seed=1){let x=start,s=seed>>>0,out=[];for(let i=days-1;i>=0;i--){s=(1664525*s+1013904223)>>>0;const u=s/4294967296-.5;x=Math.max(.0001,x*(1+drift+u*vol));out.push({t:NOW-i*DAY,v:x});}return out;}
 function makeMock(){
   const price=mockWalk(1500,26000,.0010,.035,11),mcap=price.map(p=>({t:p.t,v:p.v*19_800_000}));
@@ -1193,7 +1207,7 @@ function makeMock(){
   const stable=mockWalk(1200,145e9,.0005,.003,51);datasets.stablecoins={data:stable,observed_at:iso(last(stable).t),fetched_at:iso(NOW),source:"defillama",source_url:SOURCE_URLS.defillama};sourceStates.stablecoins={state:"mock",source:"defillama",url:SOURCE_URLS.defillama,observed_at:iso(last(stable).t),fetched_at:iso(NOW)};
   datasets.pegs={data:{USDT:0.9997,USDC:1.0002},observed_at:iso(NOW),fetched_at:iso(NOW),source:"defillama",source_url:SOURCE_URLS.defillama};sourceStates.pegs={state:"mock",source:"defillama",url:SOURCE_URLS.defillama,observed_at:iso(NOW),fetched_at:iso(NOW)};
   const cot=Array.from({length:160},(_,i)=>({t:NOW-(159-i)*7*DAY,oi:25000+i*20,assetLong:7500+i*8,assetShort:1800+i*2,levLong:2500+i*3,levShort:11000+i*11}));datasets.cftc={data:cot,observed_at:iso(last(cot).t),fetched_at:iso(NOW),source:"cftc",source_url:SOURCE_URLS.cftc};sourceStates.cftc={state:"mock",source:"cftc",url:SOURCE_URLS.cftc,observed_at:iso(last(cot).t),fetched_at:iso(NOW)};
-  datasets.derivatives={data:{funding:[{venue:"Deribit",rate8h:.00011,oiUsd:1.1e9,oiBtc:13750},{venue:"Hyperliquid",rate8h:.00013,oiUsd:4.8e9,oiBtc:60000},{venue:"OKX",rate8h:.00009,oiUsd:3.1e9,oiBtc:38750}],basis:9.2,dvol:55,dvolSeries:mockWalk(730,52,0,.025,61),skew:4.5,optionExpiry:iso(NOW+35*DAY)},observed_at:iso(NOW),fetched_at:iso(NOW),source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives};sourceStates.derivatives={state:"mock",source:"Deribit · Kraken Futures · OKX · Hyperliquid",url:SOURCE_URLS.deribit,urls:SOURCE_URL_GROUPS.derivatives,observed_at:iso(NOW),fetched_at:iso(NOW)};
+  datasets.derivatives={data:{funding:[{venue:"Deribit",rate8h:.00011,oiUsd:1.1e9,oiBtc:13750},{venue:"Hyperliquid",rate8h:.00013,oiUsd:4.8e9,oiBtc:60000},{venue:"OKX",rate8h:.00009,oiUsd:3.1e9,oiBtc:38750}],basis:9.2,dvol:55,dvolSeries:mockWalk(730,52,0,.025,61),skew:4.5,optionExpiry:iso(NOW+35*DAY)},options_view:mockOptionsView(last(price).v),observed_at:iso(NOW),fetched_at:iso(NOW),source:DERIVATIVES_SOURCE,source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives};sourceStates.derivatives={state:"mock",source:"Deribit · Kraken Futures · OKX · Hyperliquid",url:SOURCE_URLS.deribit,urls:SOURCE_URL_GROUPS.derivatives,observed_at:iso(NOW),fetched_at:iso(NOW)};
   datasets.spot={data:{coinbase:last(price).v*1.0003,kraken:last(price).v,bitstamp:last(price).v*.9998,gemini:last(price).v*1.0001,okx:last(price).v*.9998,kraken_usdt:last(price).v*.9999,coinbase_usdt:last(price).v*1.0002},observed_at:iso(NOW),fetched_at:iso(NOW),source:"Coinbase · Kraken · Bitstamp · Gemini · OKX",source_url:SOURCE_URLS.coinbase,source_urls:SOURCE_URL_GROUPS.spot};sourceStates.spot={state:"mock",source:"Coinbase · Kraken · Bitstamp · Gemini · OKX",url:SOURCE_URLS.coinbase,urls:SOURCE_URL_GROUPS.spot,observed_at:iso(NOW),fetched_at:iso(NOW)};
   for(const [k,d] of Object.entries(datasets)){
     const urls=uniqueHttps(d.source_urls?.length?d.source_urls:[d.source_url]);
@@ -1780,8 +1794,82 @@ function krakenDatedBasis(tickers,now=NOW){
   const q=rows[0];
   return q?{basis:(q.mark/q.index-1)*365/((q.expiry-now)/DAY)*100,symbol:q.symbol}:null;
 }
+// BINANCE И BYBIT (выпуск 2.17.0). Крупнейшие площадки бессрочных контрактов: без них панель видела около
+// четверти открытого интереса. Это ноги, а не опора: отказ любой уходит в текст источника и не делает пакет
+// неполным. Ключ площадки — свой у линейного и инверсного контракта: у них разные единицы и своя база.
+// Binance: линейный BTCUSDT — openInterest в BTC; инверсный BTCUSD_PERP — в контрактах по 100 $.
+// Bybit считает openInterest с ОБЕИХ сторон сделки (документация v5: «sum of both sides»), остальные площадки —
+// с одной, поэтому берётся singleOpenInterest, а без него — половина. Инверсный BTCUSD — в долларах.
+const DERIVATIVES_SOURCE="Deribit · Binance · Bybit · OKX · Hyperliquid · Kraken Futures";
+const BINANCE_COIN_CONTRACT_USD=100,EXTRA_OI_VENUES=["Binance","Binance inverse","Bybit","Bybit inverse"];
+const EXTRA_VENUE_REQUESTS=[
+  ["binance linear oi","https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT"],
+  ["binance linear mark","https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT"],
+  ["binance inverse oi","https://dapi.binance.com/dapi/v1/openInterest?symbol=BTCUSD_PERP"],
+  ["binance inverse mark","https://dapi.binance.com/dapi/v1/premiumIndex?symbol=BTCUSD_PERP"],
+  ["bybit linear","https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT"],
+  ["bybit inverse","https://api.bybit.com/v5/market/tickers?category=inverse&symbol=BTCUSD"],
+];
+const bybitRow=j=>{if(j&&Number(j.retCode)!==0)throw new Error(`Bybit ${j.retCode} ${j.retMsg||""}`.trim());return j?.result?.list?.[0]||null;};
+const oneSided=x=>finite(x?.singleOpenInterest)?Number(x.singleOpenInterest):finite(x?.openInterest)?Number(x.openInterest)/2:null;
+// Деловая ошибка одной площадки остальных не снимает: она уходит строкой в errors.
+function parseExtraVenuesV1(by,errors=[]){
+  const own=(label,read)=>{try{return read();}catch(error){errors.push(`${label}: ${String(error?.message||error)}`);return null;}};
+  const pos=v=>finite(v)&&Number(v)>0?Number(v):null,out=[],add=(venue,rate,btc,mark,hours=8)=>out.push({venue,rate8h:finite(rate)?Number(rate)*8/hours:null,oiUsd:pos(btc)&&pos(mark)?btc*mark:null,oiBtc:pos(btc),intervalHours:hours});
+  const bl=by["binance linear mark"],biRaw=by["binance inverse mark"],bi=Array.isArray(biRaw)?biRaw.find(x=>x?.symbol==="BTCUSD_PERP"):biRaw,biMark=pos(bi?.markPrice),biOi=pos(by["binance inverse oi"]?.openInterest);
+  if(bl||by["binance linear oi"])add("Binance",bl?.lastFundingRate,pos(by["binance linear oi"]?.openInterest),pos(bl?.markPrice));
+  if(bi||biOi)add("Binance inverse",bi?.lastFundingRate,biOi&&biMark?biOi*BINANCE_COIN_CONTRACT_USD/biMark:null,biMark);
+  const hours=x=>pos(x?.fundingIntervalHour)||8,yl=own("bybit linear",()=>bybitRow(by["bybit linear"])),yi=own("bybit inverse",()=>bybitRow(by["bybit inverse"])),yiMark=pos(yi?.markPrice),yiUsd=pos(oneSided(yi));
+  if(yl)add("Bybit",yl.fundingRate,oneSided(yl),pos(yl.markPrice),hours(yl));
+  if(yi)add("Bybit inverse",yi.fundingRate,yiUsd&&yiMark?yiUsd/yiMark:null,yiMark,hours(yi));
+  return out;
+}
+// БАЗА НОВОЙ ПЛОЩАДКИ. Сравнение за 7 дней идёт по площадкам, у которых есть OI недельной давности; у новой его в
+// нашей истории нет. Обе биржи отдают почасовую историю OI, поэтому на первых тактах она один раз дописывается в
+// строки истории (backfillVenueOiV1). Дальше ряд копится сам, и запросы прекращаются.
+const OI_HISTORY_REQUESTS={
+  "Binance":["https://fapi.binance.com/futures/data/openInterestHist?symbol=BTCUSDT&period=1h&limit=240",j=>(Array.isArray(j)?j:[]).map(x=>({t:Number(x.timestamp),btc:Number(x.sumOpenInterest)}))],
+  "Binance inverse":["https://dapi.binance.com/futures/data/openInterestHist?pair=BTCUSD&contractType=PERPETUAL&period=1h&limit=240",j=>(Array.isArray(j)?j:[]).map(x=>({t:Number(x.timestamp),btc:Number(x.sumOpenInterestValue)}))],
+  "Bybit":["https://api.bybit.com/v5/market/open-interest?category=linear&symbol=BTCUSDT&intervalTime=1h&limit=200",j=>bybitHistory(j).map(x=>({t:x.t,btc:x.v}))],
+  "Bybit inverse":["https://api.bybit.com/v5/market/open-interest?category=inverse&symbol=BTCUSD&intervalTime=1h&limit=200",j=>bybitHistory(j).map(x=>({t:x.t,usd:x.v}))],
+};
+function bybitHistory(j){if(j&&Number(j.retCode)!==0)throw new Error(`Bybit ${j.retCode} ${j.retMsg||""}`.trim());return(j?.result?.list||[]).map(x=>({t:Number(x.timestamp),v:oneSided(x)}));}
+// Каким площадкам нужна база: в строке истории семидневной давности их нет.
+function venuesWithoutBaseV1(history,venues,now=NOW){
+  const target=now-7*DAY;let base=null;
+  for(const h of history||[]){const t=Date.parse(h?.t);if(finite(t)&&t<=target&&target-t<=3*DAY&&(h.raw?.oi_btc_by_venue||h.raw?.oi_by_venue)&&(!base||t>Date.parse(base.t)))base=h;}
+  if(!base)return[];
+  const have={...base.raw.oi_by_venue,...base.raw.oi_btc_by_venue};
+  return venues.filter(v=>!finite(have[v]));
+}
+// Дописывает OI площадки в строки истории, где его нет: последняя точка не позже строки и не старше трёх часов.
+function backfillVenueOiV1(history,oiHistory){
+  if(!Array.isArray(history)||!oiHistory||typeof oiHistory!=="object")return history;
+  const rows=Object.fromEntries(Object.entries(oiHistory).map(([venue,points])=>[venue,(Array.isArray(points)?points:[]).filter(p=>finite(p?.t)&&(finite(p.btc)||finite(p.usd))).sort((a,b)=>a.t-b.t)]));
+  return history.map(h=>{
+    const t=Date.parse(h?.t),own=h?.raw?.oi_btc_by_venue;if(!own||!finite(t))return h;
+    const add={};
+    for(const[venue,points]of Object.entries(rows)){
+      if(finite(own[venue]))continue;
+      let p=null;for(const x of points){if(x.t<=t)p=x;else break;}
+      if(!p||t-p.t>3*HOUR)continue;
+      const btc=finite(p.btc)?Number(p.btc):finite(h.price)&&Number(h.price)>0?Number(p.usd)/Number(h.price):null;
+      if(finite(btc)&&btc>1&&btc<1e7)add[venue]=Math.round(btc*10)/10;
+    }
+    return Object.keys(add).length?{...h,raw:{...h.raw,oi_btc_by_venue:{...own,...add}}}:h;
+  });
+}
+async function fetchExtraVenuesV1(){
+  const need=venuesWithoutBaseV1(previous?.history,EXTRA_OI_VENUES),errors=[],by={};
+  const [now,hist]=await Promise.all([Promise.all(EXTRA_VENUE_REQUESTS.map(([label,url])=>settled(label,()=>request(url,{tries:2})))),Promise.all(need.map(venue=>settled(venue,async()=>OI_HISTORY_REQUESTS[venue][1](await request(OI_HISTORY_REQUESTS[venue][0],{tries:2})))))]);
+  for(const x of now)if(x.ok)by[x.label]=x.value;else errors.push(`${x.label}: ${x.error}`);
+  const rows=parseExtraVenuesV1(by,errors);
+  for(const x of hist)if(!x.ok)errors.push(`история OI ${x.label}: ${x.error}`);
+  return{rows,errors,history:Object.fromEntries(hist.filter(x=>x.ok&&x.value.length).map(x=>[x.label,x.value])),components:now.map(x=>({name:x.label,ok:x.ok}))};
+}
 async function fetchDerivatives(){
   const start=NOW-730*DAY;
+  const extraTask=fetchExtraVenuesV1().catch(error=>({rows:[],errors:[`Binance и Bybit: ${String(error?.message||error)}`],history:{},components:[]}));
   const tasks=await Promise.all([
     settled("deribit futures",()=>deribitRequest("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=future")),
     settled("deribit options",()=>deribitRequest("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option")),
@@ -1792,6 +1880,7 @@ async function fetchDerivatives(){
     settled("okx oi",()=>okxRequest("https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=BTC-USDT-SWAP")),
     settled("kraken futures",()=>request("https://futures.kraken.com/derivatives/api/v3/tickers/PF_XBTUSD",{tries:2})),
   ]);
+  const extra=await extraTask;
   const byLabel=Object.fromEntries(tasks.filter(x=>x.ok).map(x=>[x.label,x.value])),errors=tasks.filter(x=>!x.ok).map(x=>`${x.label}: ${x.error}`);
   const futures=byLabel["deribit futures"]?.result||[],options=byLabel["deribit options"]?.result||[],der=byLabel["deribit perpetual"]?.result||{};
   const hl=byLabel["hyperliquid"]||[],hlUni=hl?.[0]?.universe||[],hlIdx=hlUni.findIndex(u=>u?.name==="BTC"),hlCtx=hlIdx>=0?(hl?.[1]?.[hlIdx]||{}):{},okf=byLabel["okx funding"]?.data?.[0]||{},oko=byLabel["okx oi"]?.data?.[0]||{},kf=byLabel["kraken futures"]||{};
@@ -1819,6 +1908,7 @@ async function fetchDerivatives(){
     // площадкам, общим с базой (percentChangeCommonVenues), поэтому новая площадка входит в него сама
     // через семь дней, когда у неё появится собственная база.
     {venue:"Kraken Futures PF",rate8h:finite(kfRate)?kfRate*8:null,oiUsd:kfTicker&&finite(kfTicker.openInterest)&&finite(kfMark)?Number(kfTicker.openInterest)*kfMark:null,oiBtc:kfTicker?num(kfTicker.openInterest):null,intervalHours:1},
+    ...extra.rows,
   ].filter(x=>finite(x.rate8h)&&Math.abs(Number(x.rate8h))<.05&&(!finite(x.oiUsd)||(Number(x.oiUsd)>1e6&&Number(x.oiUsd)<1e12)))
     // OI в монетах вне физической полосы (меньше 1 BTC или больше 10 млн BTC) — смена единиц у площадки, а не рынок.
     .map(x=>({...x,oiBtc:finite(x.oiBtc)&&Number(x.oiBtc)>1&&Number(x.oiBtc)<1e7?Number(x.oiBtc):null}));
@@ -1854,7 +1944,16 @@ async function fetchDerivatives(){
   const putOi=optAll.filter(x=>x.type==="P").reduce((a,x)=>a+x.oi,0),callOi=optAll.filter(x=>x.type==="C").reduce((a,x)=>a+x.oi,0);
   const times=[der.timestamp,okf.ts,oko.ts,Date.parse(kf.serverTime||"")].map(Number).filter(t=>Number.isFinite(t)&&t>Date.UTC(2020,0,1)&&t<NOW+HOUR);
   const observedAt=times.length?iso(Math.min(...times)):iso(NOW);
-  return {data:{funding,basis,basisSource,dvol:last(dvolSeries)?.v??null,dvolSeries,skew:finite(pIv)&&finite(cIv)?pIv-cIv:null,optionExpiry:ex?iso(ex):null,iv_term:{near:ivNear,far:ivFar,spread:finite(ivNear)&&finite(ivFar)?ivNear-ivFar:null},putcall_oi:callOi>0?putOi/callOi:null,components:[...tasks,...(krakenDated?[krakenDated]:[])].map(x=>({name:x.label,ok:x.ok}))},observed_at:observedAt,source:"Deribit · Kraken Futures · OKX · Hyperliquid",source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives,partial:errors.length>0,errors};
+  return {data:{funding,basis,basisSource,dvol:last(dvolSeries)?.v??null,dvolSeries,skew:finite(pIv)&&finite(cIv)?pIv-cIv:null,optionExpiry:ex?iso(ex):null,iv_term:{near:ivNear,far:ivFar,spread:finite(ivNear)&&finite(ivFar)?ivNear-ivFar:null},putcall_oi:callOi>0?putOi/callOi:null,components:[...[...tasks,...(krakenDated?[krakenDated]:[])].map(x=>({name:x.label,ok:x.ok})),...extra.components]},
+    // Рядом с данными, а не в них: виды книги опционов и история OI — не винтаж источника, решение их не читает.
+    options_view:optionsViewV1(options),oi_history:extra.history,
+    observed_at:observedAt,source:DERIVATIVES_SOURCE,source_url:SOURCE_URLS.deribit,source_urls:SOURCE_URL_GROUPS.derivatives,partial:errors.length>0,errors:[...errors,...extra.errors]};
+}
+// Книга опционов для блока прогноза и строки событий. Ответа нет в этом такте — берётся прошлый вид со своим
+// временем; прогнозом он служит не дольше трёх часов (buildOutlookV1).
+function optionsViewV1(options){
+  const expiries=buildImpliedV1(options,NOW);
+  return expiries.length?{at:iso(NOW),expiries,interest:expiryInterest(options,NOW)}:previous?.datasets?.derivatives?.options_view??null;
 }
 async function fetchSpot(){
   const tasks=await Promise.all([
@@ -1992,7 +2091,12 @@ function presentExchangeSupplyV1(metrics){
 // прежней); здесь, ДО блоков и детекторов, её значение, балл, ряд и подпись пересчитываются по OI в BTC.
 // Пороги прежние (scoring.oi равен замку — тест движка исполняет строку замка). Базис — запись истории
 // семидневной давности с OI в монетах, допуск три дня, площадки — общие с базой (не меньше двух).
-const OI_V3=POLICY_V3_CANDIDATE.scoring.oi;
+const OI_V3=POLICY_V3_CANDIDATE.scoring.oi,CME_CONTRACT_BTC=5;
+// Подпись источника у карточек funding стоит под замком и называет четыре площадки; здесь она — по пакету.
+function presentDerivativeSourceV1(metrics){
+  for(const m of metrics)if(m?.source==="Deribit · Kraken Futures · OKX · Hyperliquid"){m.source=DERIVATIVES_SOURCE;m.source_urls=SOURCE_URL_GROUPS.derivatives;}
+  return metrics;
+}
 function oiBtcByVenueNow(){return Object.fromEntries((data("derivatives")?.funding||[]).filter(x=>finite(x.oiBtc)&&Number(x.oiBtc)>0).map(x=>[x.venue,Number(x.oiBtc)]));}
 const roundOiBtc=by=>Object.fromEntries(Object.entries(by||{}).map(([k,v])=>[k,Math.round(Number(v)*10)/10]));
 // Строка истории прежней формы (OI в долларах) получает OI в монетах делением на цену строки: у линейных
@@ -2014,8 +2118,15 @@ function presentOiInCoinsV3(metrics){
   const total=sumOrNull(Object.values(current)),series=hist.map(h=>{const by=h.raw?.oi_btc_by_venue,vals=venues.map(k=>by?.[k]);return venues.length>=2&&vals.every(finite)?{t:Date.parse(h.t),v:sum(vals)}:null;}).filter(Boolean);
   if(finite(total))series.push({t:NOW,v:total});
   m.value_num=r.score;m.score=r.score;m.value=r.text;
-  m.delta=finite(oi7)&&finite(p7)?`цена 7д ${p7.toFixed(1)}% · OI ${oi7.toFixed(1)}% в BTC`:finite(total)?`OI ${formatCompact(total,1)} BTC`:"";
-  m.note="История OI накапливается самим проектом. OI считается в монетах (BTC) по площадкам, общим с базой: у линейных площадок доллары — это монеты × цена, и падение цены само по себе выглядело бы сбросом OI. Падение со сбросом OI — очистка; падение с ростом OI — наращивание риска.";
+  // Покрытие: OI площадок панели к их сумме с CME. CME — справочно, из недельного отчёта CFTC (контракт — 5 BTC).
+  const cme=last(data("cftc")||[]),cmeBtc=finite(cme?.oi)&&cme.oi>0?cme.oi*CME_CONTRACT_BTC:null,share=finite(total)&&finite(cmeBtc)?total/(total+cmeBtc)*100:null,compared=base?venues.filter(k=>finite(base[k])):[];
+  m.coverage={tracked_btc:finite(total)?Math.round(total):null,venues:roundOiBtc(current),compared_venues:finite(oi7)?compared:[],cme_btc:finite(cmeBtc)?Math.round(cmeBtc):null,cme_as_of:finite(cmeBtc)?iso(cme.t):null,share_pct:finite(share)?Math.round(share):null};
+  const covers=finite(share)?` · охват ${Math.round(share)}%`:"";
+  m.delta=finite(oi7)&&finite(p7)?`цена 7д ${p7.toFixed(1)}% · OI ${oi7.toFixed(1)}% в BTC${covers}`:finite(total)?`OI ${formatCompact(total,1)} BTC${covers}`:"";
+  m.note="История OI накапливается самим проектом. OI считается в монетах (BTC) по площадкам, общим с базой: у линейных площадок доллары — это монеты × цена, и падение цены само по себе выглядело бы сбросом OI. Падение со сбросом OI — очистка; падение с ростом OI — наращивание риска."
+    +(finite(total)?` Сейчас, тыс. BTC: ${Object.entries(current).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${k} ${(v/1e3).toFixed(1).replace(".",",")}`).join(", ")}.`:"")
+    +(finite(cmeBtc)?` CME — справочно, ${(cmeBtc/1e3).toFixed(1).replace(".",",")} тыс. BTC по отчёту CFTC за ${ruDate(dayKey(cme.t))}; охват — доля площадок панели в сумме с CME, мелкие площадки не учтены.`:"");
+  m.source=DERIVATIVES_SOURCE;m.source_urls=SOURCE_URL_GROUPS.derivatives;
   m.series=series.slice(-180);
   return metrics;
 }
@@ -2769,6 +2880,36 @@ function buildDataWarningsV1({closeRepairs=null,etfIssuerCheck=null,etfLegs=null
   return out;
 }
 
+// ЗАПАСНОЙ ИСТОЧНИК, КОТОРЫЙ РЕШЕНИЕ НЕ ЧИТАЕТ (выпуск 2.17.0). Blockchain.com кормит MVRV, активность и доход
+// майнеров, только когда у Coin Metrics нет этих рядов. Пока основной жив, отказ запаса качество решения не
+// понижает: с 12.12.2026 оно стояло «сниженным» из-за рядов, которых никто не читал. Условия — те же, по которым
+// карточки выбирают поставщика (chooseWholeSeries, activityCm, minerCm).
+const CM_PRIMARY_SERIES=["CapMVRVCur","AdrActCnt","TxCnt","IssTotUSD","FeeTotNtv"];
+function markIdleReserveV1(){
+  const reserve=sourceStates.blockchain_onchain;
+  if(!reserve||reserve.state==="ok"||sourceStates.coinmetrics?.state!=="ok"||!CM_PRIMARY_SERIES.every(id=>cmSeries(id).length>=180))return false;
+  reserve.decision_relevant=false;reserve.idle_reserve=true;
+  return true;
+}
+// ПРИЧИНЫ СНИЖЕННОГО КАЧЕСТВА — словами, для витрины. Сутки перекладки бирж понижают качество, пока лежат в
+// недельной ноге «Биржевого предложения»: ряд в них — наша правка, а не измерение.
+const EXCHANGE_FLOW_LEG_DAYS=7;
+const SOURCE_WORD={etf:"потоки ETF",coinmetrics:"Coin Metrics",market:"цена",spot:"котировки площадок",derivatives:"деривативы",stablecoins:"стейблкоины",pegs:"курсы стейблкоинов",cftc:"отчёт CFTC",network:"хешрейт",blockchain_onchain:"Blockchain.com"};
+const sourceWord=k=>SOURCE_WORD[k]||(k.startsWith("fred_")?`FRED ${k.slice(5)}`:k);
+function migrationDaysInFlowLegV1(summary,lastSupplyT){
+  if(!finite(lastSupplyT))return[];
+  const from=dayKey(lastSupplyT-(EXCHANGE_FLOW_LEG_DAYS-1)*DAY),to=dayKey(lastSupplyT);
+  return(summary?.days||[]).map(x=>x.day).filter(d=>d>=from&&d<=to);
+}
+function qualityReasonsV1({sources={},revisionAlerts=[],migrationDays=[]}={}){
+  const out=[],bad=Object.entries(sources).filter(([,s])=>["stale","partial","fail"].includes(s?.state)&&s.decision_relevant!==false).map(([k])=>k);
+  if(migrationDays.length)out.push({code:"exchange_migration",text:`перекладка монет между кошельками бирж (${migrationDays.map(d=>`${d.slice(8,10)}.${d.slice(5,7)}`).join(", ")}) лежит в недельном потоке «Биржевого предложения»`});
+  if(bad.length)out.push({code:"sources",text:`не полностью свежи: ${bad.slice(0,6).map(sourceWord).join(", ")}${bad.length>6?` и ещё ${bad.length-6}`:""}`});
+  const revised=[...new Set((revisionAlerts||[]).filter(x=>x?.quality_impact!=="audit").map(x=>sourceWord(String(x?.source||"?"))))];
+  if(revised.length)out.push({code:"revisions",text:`поставщик переписал данные или сменил их формат: ${revised.slice(0,6).join(", ")}`});
+  return out;
+}
+
 // АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (выпуск 2.16.0). Входы — те же, что у замка market_integrity_v1 в buildDetectors;
 // integrityPartsV3 — его порт с причинами. Порт обязан совпасть с вердиктом замка на этих же входах: разошлись
 // — авария по правилу v1 как есть и строка в diagnostics (защита не выключается неисправностью слоя).
@@ -2822,12 +2963,12 @@ function compute(){
   // ценой $131k; история переносится вперёд на весь срок хранения, поэтому мусор жил неделю, а
   // ИИ-разбор добросовестно «объяснял» обвал, которого не было. Самоочистка на следующем прогоне.
   const priceByDay=new Map(series(data("market")?.price||[]).map(x=>[dayKey(x.t),x.v]));
-  if(Array.isArray(previous?.history))previous.history=previous.history.filter(h=>plausibleHistoryRecord(h,priceByDay)).map(withOiInCoinsV3);
+  if(Array.isArray(previous?.history))previous.history=backfillVenueOiV1(previous.history.filter(h=>plausibleHistoryRecord(h,priceByDay)).map(withOiInCoinsV3),datasets.derivatives?.oi_history);
   // Теневой слой конкатенируется ПОСЛЕ голосующих карточек: familyStats/детекторы фильтруют по
   // vote, поэтому порядок и состав решающего контура не меняются.
   const votingMetrics=buildMetrics(),shadowMetrics=buildShadowMetrics();
   // Выпуск 2.16.0: «цена × OI» — в монетах (правило набора v3, ревизия 2); подпись ветки CFTC — по её причине.
-  const metrics=relabelCftcBranchV3(presentOiInCoinsV3(presentExchangeSupplyV1(presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics]))))),blocks={};
+  const metrics=relabelCftcBranchV3(presentOiInCoinsV3(presentDerivativeSourceV1(presentExchangeSupplyV1(presentExchangeNetflow30d(relabelMvrvFallback([...votingMetrics,...shadowMetrics])))))),blocks={};
   for(const [k,b] of Object.entries(BLOCKS))blocks[k]={...b,strategic:familyStats(metrics,k,"strategic"),tactical:familyStats(metrics,k,"tactical")};
   const {detectors,hardOverride}=buildDetectors(metrics);
   // АВАРИЯ ПО ПРАВИЛУ НАБОРА v3 (ревизия 2, выпуск 2.16.0). Условие — замок market_integrity_v1 как есть:
@@ -2866,6 +3007,7 @@ function compute(){
   scores.onchain_coverage=onchainAvailable/onchainIds.length;scores.onchain_status=onchainAvailable===4?"full":onchainAvailable>=2?"partial":"minimal";
   const factors={strategic:metrics.filter(x=>x.vote&&x.strategic&&x.score!=null).sort((a,b)=>Math.abs(b.score)-Math.abs(a.score)).slice(0,8).map(x=>({id:x.id,name:x.name,score:x.score,value:x.value})),tactical:metrics.filter(x=>x.vote&&x.tactical&&x.score!=null).sort((a,b)=>Math.abs(b.score)-Math.abs(a.score)).slice(0,8).map(x=>({id:x.id,name:x.name,score:x.score,value:x.value}))};
   const price=referencePrice();
+  markIdleReserveV1();
   const sourceVintages=buildSourceVintagesV1(datasets,sourceStates);sourceVintages.captured_at=iso(NOW);
   // Качок источника туда-обратно не деградирует качество решения (см. applyRevisionBounceToleranceV1).
   // Память живёт рядом с винтажами и переносится обоими путями previous — и через внутреннее
@@ -2938,13 +3080,25 @@ function compute(){
   const previousMonitor=graftForwardMonitorV1(previous?.monitoring,MONITOR_GRAFT_V1);
   const variantRun=runShadowVariantsV1({now:NOW,inputs:variantInputs,state:previousMonitor?.variants_state});
   const liveView=variantRun.ok?variantRun.published.policy_v3_shadow??null:null;
-  const decision=buildLiveDecisionV3({generatedAt:iso(NOW),v1Decision:decisionV1,view:liveView,engineError:variantRun.error,integrity:integrityLive});
+  const migrationInLeg=migrationDaysInFlowLegV1(cmRepaired().migration,last(cmSeries("SplyExNtv"))?.t);
+  const decision=buildLiveDecisionV3({generatedAt:iso(NOW),v1Decision:decisionV1,view:liveView,engineError:variantRun.error,integrity:integrityLive,degradedInputs:migrationInLeg.length?1:0});
+  const qualityReasons=optional("quality_reasons",()=>decision.quality.status==="degraded"?qualityReasonsV1({sources:sourceVintages.sources,revisionAlerts,migrationDays:migrationInLeg}):[]);
   // Что боевое правило читает на этом прогоне (решает оно на фиксе) и состояние режима по фиксам.
   const liveCalc=variantInputs?optional("live_calc",()=>evaluateV3Inputs({now:NOW,inputs:variantInputs})):null;
   const priorLiveMeta=previous?.regime_meta?.strategic??null,fixedNow=!!liveView&&liveView.fix_at===iso(NOW);
   const liveMeta=liveRegimeMetaV3({decision,view:liveView,previousMeta:priorLiveMeta,now:NOW,calc:fixedNow?liveCalc:null,metrics});
   // Уровни цены у порогов «дёшево» — по тем же двум окнам MVRV, что читает правило (см. addDeepValuationLevelsV3).
   const valuationLevelsLive=valuationLevels?optional("valuation_levels_deep",()=>addDeepValuationLevelsV3(valuationLevels,{mvrvDeep:variantInputs?.series?.mvrv_deep,priceSeries:marketSeries("price"),now:NOW,engineDeepUsed:liveCalc?.record?.deep_window_used,enginePercentileDeep:liveCalc?.record?.mvrv_percentile_deep}))??valuationLevels:valuationLevels;
+  // Когда пол капитуляции снимется, если цена останется на месте: порог сползает вместе со средней ценой покупки.
+  const capNow=decision.inputs?.capitulation_floor;
+  if(valuationLevelsLive&&capNow?.active){
+    const exit=optional("floor_exit",()=>floorExitProjectionV1({mvrv:mvrvV1,mvrvDeep:liveCalc?.record?.deep_window_used?series(data("mvrv_deep")||[]):null,priceDaily:marketSeries("price"),price,nextFixAt:decision.inputs.next_fix_at,clearFixes:capNow.clear_fixes,need:capNow.need,cheapMax:POLICY_V3_CANDIDATE.scoring.valuation.cheap_max_percentile}));
+    if(exit)valuationLevelsLive.floor_exit=exit;
+  }
+  // БЛОК ПРОГНОЗА И СТРОКА СОБЫТИЙ (выпуск 2.17.0). Справочные: решение собрано выше и их не читает; отказ — null.
+  const optionsView=datasets.derivatives?.options_view??null;
+  const outlook=optional("outlook",()=>buildOutlookV1({implied:optionsView,price,targetPct:decision.status==="actionable"?decision.target_pct:null,trend:liveCalc?.trend??null,previousTrail:previous?.outlook?.trail,now:NOW}))??failedOutlookV1(previous?.outlook?.trail,NOW,x=>optionalFieldProblemsV1("outlook",x));
+  const events=optional("events",()=>upcomingEventsV1({calendar:MARKET_EVENTS_V1,expiries:optionsView?.interest,now:NOW}));
   const regime={strategic:decision.strategic,tactical:stableT.state},regimeMeta={strategic:liveMeta,tactical:stableT};
   // Рождение кандидатов: краткосрочного — как раньше (соседние снимки); среднесрочного — на фиксе,
   // где он появился, с разницей от прошлого фикса.
@@ -2992,7 +3146,7 @@ function compute(){
     regime,regime_meta:regimeMeta,live_inputs:liveInputs,reference_v1:referenceV1,phase:phase(regime.strategic,regime.tactical,detectorsLive),override:hardLive,behavior,scores,blocks,metrics,detectors:detectorsLive,factors,decision,
     // Необязательные поля (SPEC 1.1): потребитель обязан работать и без них. null — холодный старт
     // либо отказ расчёта (тогда причина — в diagnostics).
-    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,diagnostics,
+    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,quality_reasons:qualityReasons,outlook,events,diagnostics,
     sources:sourceStates,source_vintages:sourceVintages,source_revision_alerts:revisionAlerts,monitoring,history:boundedHistory.history,datasets,
     // Метки попыток переносятся вперёд целиком: источник, не опрошенный в этом прогоне из-за
     // интервала, обязан помнить, когда к нему ходили в последний раз. Реестр остаётся и в
@@ -3003,7 +3157,7 @@ function compute(){
       indicator_scale:"−2…+2; числовые баллы вторичны относительно гейтов",
       dynamic_metrics:"MVRV, ETF rolling flows, rate volatility and network activity use rolling percentiles or relative changes",
       mechanical_metrics:"stablecoin peg, funding, basis, spreads and price-to-moving-average relations use economic/mechanical thresholds",
-      regime_logic:"strategic = Macro × Demand × Cycle, negative ladder anchored on Demand (lone adverse macro/cycle => transition; demand adverse => deteriorating; two adverse => defensive), read once per UTC day by the v3 engine with its own scores for network (30-day hashrate means), exchange supply, valuation (cheap only if the 4-year and full-history MVRV windows agree) and trend (last closed day); tactical = Fast demand × Market integrity × Realized volatility; leverage is penalty-only fragility evidence",
+      regime_logic:"strategic = Macro × Demand × Cycle, negative ladder anchored on Demand (lone adverse macro/cycle => transition; demand adverse => deteriorating; two adverse => defensive), read once per UTC day by the v3 engine with its own scores for network (30-day hashrate means), exchange supply, valuation (cheap only if the 4-year and full-history MVRV windows agree) and trend (last closed day; −1 below the 200-week average, as below the shorter ones); exchange supply does not vote in Demand, it only confirms recovery; tactical = Fast demand × Market integrity × Realized volatility; leverage is penalty-only fragility evidence",
       family_completeness:"a family that lost half or more of its inputs may warn but not support: its positive vote is capped at 0 (the family is never nulled — that would let one series switch off a required family)",
       hysteresis:"medium-term: one decision per UTC day on the first snapshot at or after 06:00 UTC (the fix) — a worse regime is adopted on that fix, a better one on the second consecutive fix with the same candidate, a missed day resets the count; short-term: risk-off after two consecutive snapshots, risk-on after 48h and at least 12 snapshots; hard override is immediate",
       detector_power:"macro_shock fired caps the medium-term verdict at deteriorating; recovery good lifts defensive/deteriorating to transition and raises the floor 40/60/80 by consecutive fixes; distribution is shown for reference and has no power in the live rule",
@@ -3054,4 +3208,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
 }
 // Выпуск 2.16.0: чистые функции новых слоёв данных (сверка дневных свечей, OI в монетах) — для тестов.
 export { reconcileDailyClosesV1, parseKrakenOhlc, validateCandleRefs, dailyCloseRepairWarning, withOiInCoinsV3, DAILY_CLOSE_TOLERANCE,
+  parseExtraVenuesV1, backfillVenueOiV1, venuesWithoutBaseV1, fetchExtraVenuesV1, EXTRA_OI_VENUES, OI_HISTORY_REQUESTS, DERIVATIVES_SOURCE, presentOiInCoinsV3, markIdleReserveV1, migrationDaysInFlowLegV1, qualityReasonsV1, sourceStates as collectorSourceStates,
   parseIssuerHoldings, issuerFlowDaysV1, etfIssuerCheckV1, etfIssuerWarningV1, issuerReserveSeriesV1, ETF_ISSUER_FUNDS, ETF_ISSUER_LEG, ETF_ISSUER_TOLERANCE_BTC, cftcBranchV3 };

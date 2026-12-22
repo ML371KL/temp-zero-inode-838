@@ -8,7 +8,7 @@ names what makes the live decision and commits to it by hash
 
 - family and block scores — the locked sections of `btc-model-policy-v1`, unchanged;
 - regime, floors and allocation — the engine [`docs/policy-v3-candidate.mjs`](docs/policy-v3-candidate.mjs),
-  revision 3 since suite revision 2 (release 2.16.0; revision 2 until then); the suite pins the SHA-256 of
+  revision 4 since suite revision 3 (release 2.17.0; revision 3 since 2.16.0); the suite pins the SHA-256 of
   the module text;
 - execution — `btc-execution-policy-v1`.
 
@@ -26,7 +26,9 @@ The rules the engine applies:
   agree; if the deep series is short or stale the rule honestly falls back to one window and says so
   (`decision.inputs.deep_window_used`).
 - Its own scores for four families: network (30-day hashrate means), exchange supply, valuation and
-  trend (last closed day). The other eight families are read as the locked v1 scoring produced them.
+  trend (last closed day; below the 200-week average the score is −1, as below the 200-day and 20-week ones —
+  suite revision 3). Exchange supply does not vote in the demand block since suite revision 3; it remains one
+  of the three recovery confirmations. The other eight families are read as the locked v1 scoring produced them.
 - No euphoria cap and no verdict power for the distribution detector: neither could fire by
   construction.
 - Emergency overrides everything, on any snapshot: a stablecoin depeg immediately; a cross-venue price
@@ -54,6 +56,38 @@ prices; a level that does not agree with the engine's own percentile is withheld
 `regime_meta.strategic.fix_diff` is the difference between the last two fixes, and
 `live_inputs.detectors` holds the recovery, macro-shock and distribution cards as the live rule reads
 them. The suite contract hash and the locked model sections are unchanged.
+
+### Decision record, 2026-12-22 — suite v3, revision 3 (release 2.17.0)
+
+- **Approved** by the owner on 2026-12-22. **Basis:** the audit of 2026-12-22 (sections 2, 5, 6 and 8).
+- **Objective.** Take out of the live regime an input that breaks more often than it helps, and a score whose
+  sign is opposite to history.
+- **What changes.** (1) `exchange_supply_not_voting`: the family does not vote in the demand block
+  (`scoring.non_voting_families`); it stays one of the three recovery confirmations — without it there the result
+  is worse (31.1 / 1.12). The input broke three times in five months (flows against balance in July, relabelling
+  in November, the wallet migration in December) and took part in 8 of 26 target changes. The required group
+  "stablecoins or exchanges" is now covered by stablecoins alone: without them the fix is deferred.
+  (2) `trend_below_200w`: price below the 200-week average scores −1, not −2. Since 2014 the median 90 days
+  after such days is +34 %, up in 71 % of cases. The average itself is published as before.
+- **Numbers** (fix 06:00 UTC, real publication delays, 10 bp per full turnover; % a year / Sharpe / drawdown):
+  since 2018-06 36.0 / 1.23 / −34 against 35.1 / 1.20 / −35; ETF era since 2024-03 15.6 / 0.72 against
+  15.0 / 0.68; target changes a year 26 against 33. By year: 2018 +5.4 against +6.7 %, 2022 +0.9 against −6.0 %,
+  2025 +5.1 against +8.2 %. The archive's daily grid, which ends in July 2026, agrees (`scripts/variants-history.mjs`,
+  section 3б): since 2018-06 36.0 / 1.23 / −36.0 against 35.7 / 1.22 / −38.6, target changes 29 a year against
+  37. The difference is within noise. The argument is fewer target changes from an input
+  that keeps breaking, not return.
+- **Unchanged.** The locked sections of model v1 and the v1 suite hash, the ladder, bands, gates, both floors,
+  the emergency rule, execution. `policy_v1_frozen` and the attribution lines keep the v1 rule, exchanges and −2
+  included.
+- **Mechanics.** Engine revision 4; suite `revision: 3` with a new `contract_sha256`; the hash of revision 2 is
+  added to `superseded_revisions` and accepted only as the starting snapshot of the release (1.5 hours).
+
+Release 2.17.0 also adds descriptive fields that change no rule: `outlook` (price distribution implied by
+Deribit options, risk of the current share, a fixed historical reference), `events`,
+`valuation_levels.floor_exit` (when the capitulation floor is removed if the price stays put) and
+`quality_reasons`. Two inputs of `decision.quality` change: a reserve provider that no card reads while the
+primary is healthy no longer lowers it, and exchange migration days lower it while they are inside the 7-day
+flow leg. Open interest and funding cover Binance and Bybit; the leverage block still has zero strategic weight.
 
 ### Decision record, 2026-12-05 — suite v3, revision 2 (release 2.16.0)
 
@@ -446,8 +480,10 @@ that window at a 20% share, as v1 did. The numbers are reproducible with `backte
 `backtest/eval7.mjs`, `scripts/variants-history.mjs` and `scripts/variants-replay.mjs`; the full
 decision record lives in the contract module.
 
-**Why 06:00 UTC, and what it reads.** By 06:00 UTC yesterday's MVRV, exchange balance and ETF flows
-and the closed daily candle are in. Macro inputs on the fix are older than the closed day: daily
+**Why 06:00 UTC, and what it reads.** By 06:00 UTC yesterday's MVRV, exchange balance and the closed daily
+candle are in. ETF flows are not: they arrive at 10:40–12:00 UTC the next day, Friday's on Monday, so the fix
+reads them a day older (since 2026-11-10 they made it in 2 days of 40). A decision at 12:30 UTC would have
+given another target on 23 days of 1,027, so the hour stays. Macro inputs on the fix are older than the closed day: daily
 FRED series for a business day are published on the next business day (VIX and credit spreads in
 the 14th–16th hour UTC, H.15 rates in the 21st; an hour later in winter), so on Sunday and Monday
 the fix reads Thursday's values; the broad dollar index is published once a week, on Mondays, and

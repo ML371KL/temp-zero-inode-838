@@ -624,6 +624,8 @@ function fromSnapshotJSON(snap) {
     suite,
     // какой набор сменён этим (публикует сам набор) — на случай шага выпуска без записи в журнале
     supersedes: asText(asObject(snap.policy_suite)?.supersedes),
+    // ревизия набора (выпуск 2.17.0): тот же набор с другим правилом — о смене сообщается один раз
+    revision: finite(asObject(snap.policy_suite)?.revision) ? snap.policy_suite.revision : null,
     // кандидат последнего фикса; count — сколько фиксов подряд движок видит его, since — фикс, на
     // котором он появился; hold_until — следующий фикс, пока повышение ждёт подтверждения
     candidate: meta?.candidate || "",
@@ -1341,6 +1343,21 @@ function suiteSwitch(prevEng, eng) {
   return { from: prevEng.suite || eng.supersedes || "", to: eng.suite };
 }
 
+// РЕВИЗИЯ ТОГО ЖЕ НАБОРА. Правило изменилось, а набор и чаще всего цель — прежние: сообщение одно, служебное, с
+// тем, что изменилось. Состояние бота до выпуска 2.17.0 ревизии не хранило — это ревизия 2. Цель сменилась в том же
+// прогоне — о ревизии говорит само сообщение о доле (причина в журнале монитора), второго не нужно.
+const REVISION_BEFORE_2170 = 2;
+const RULE_REVISIONS = {
+  3: ["Запас биткоинов на биржах больше не влияет на оценку спроса: он только подтверждает разворот", "Цена ниже 200-недельной средней — балл тренда −1, а не −2"],
+};
+function revisionEvent(prevEng, eng, pct) {
+  if (!prevEng || prevEng.legacy || !eng?.suite || prevEng.suite !== eng.suite || !finite(eng.revision)) return null;
+  const was = finite(prevEng.revision) ? prevEng.revision : REVISION_BEFORE_2170;
+  if (!(eng.revision > was)) return null;
+  const lines = Object.entries(RULE_REVISIONS).filter(([r]) => Number(r) > was && Number(r) <= eng.revision).flatMap(([, x]) => x);
+  return { kind: "service", key: `rules:${eng.suite}:${eng.revision}`, title: `Обновились правила доли биткоина: ревизия ${eng.revision}`, before: "", after: "", detail: `Цель прежняя — ${pct}%`, lines, note: "" };
+}
+
 /* ---- суточный фикс ---- */
 const DAY_MS = 864e5;
 // Сутки фикса: два фикса не бывают в одни сутки UTC, поэтому «на другом фиксе» = «в другие сутки».
@@ -1969,6 +1986,7 @@ function birthCause(birth, detName) {
   const t = Date.parse(birth.t || "");
   const when = finite(t) ? ` (кандидат с ${ruMoment(t)})` : "";
   // пустая запись без пометки о покрытии ничего не объясняет — пусть причину даёт запасная ветка
+  if (!body && birth.note === "rules") return { text: `Причина: изменились правила доли — ревизия набора${when}`, ids };
   if (!body && birth.note !== "coverage") return null;
   if (!body) return { text: `Причина: кандидат сменился из-за покрытия данных, оценки не менялись${when}`, ids };
   return { text: `Причина: ${body}${when}`, ids };
@@ -2378,6 +2396,8 @@ function btcDecisionEvents({ prevState, panel, staleIds, detectorMoves }) {
     }
     const reset = holdResetEvent(shared);
     if (reset) out.push(reset);
+    const revised = revisionEvent(prevEng, eng, curAlloc.pct);
+    if (revised) out.push(revised);
   }
   return out.concat(risk());
 }
@@ -2452,7 +2472,15 @@ function diff(prevState, panel) {
 
   // Сменился ли в этом такте поставщик хоть одного набора данных — нужно, чтобы отличить пересмотр
   // истории от подмены ряда резервным источником.
-  const providerSwitch = Object.keys(panel.providers || {}).some((k) => prevState.providers?.[k] && panel.providers[k] && prevState.providers[k] !== panel.providers[k]);
+  const switchedKeys = Object.keys(panel.providers || {}).filter((k) => prevState.providers?.[k] && panel.providers[k] && prevState.providers[k] !== panel.providers[k]);
+  const providerSwitch = switchedKeys.length > 0;
+  // Сменился ли поставщик ИМЕННО этой карточки: его имя, прежнее или новое, стоит в её подписи. Смена поставщика у
+  // чужого набора (22.12.2026: FRED ушёл на резерв в такт выкладки) не превращает смену метода в новость о значении.
+  const plain = (s) => sourceLabel(s).toLowerCase().replace(/\s*\(.*$/, "").split(" · ").filter((x) => x.length > 2);
+  const ownProviderSwitch = (was, i) => {
+    const labels = new Set([...plain(was?.source), ...plain(i.source)]);
+    return switchedKeys.some((k) => [...plain(prevState.providers[k]), ...plain(panel.providers[k])].some((x) => labels.has(x)));
+  };
 
   for (const i of panel.indicators || []) {
     const was = prevInd[i.id];
@@ -2507,7 +2535,7 @@ function diff(prevState, panel) {
     // строкой «обновление данных». Смена метода у карточки без пометки drift — подпись сменилась, а
     // поставщик ни одного набора данных в этом такте не сменился: уход на резервный источник (новый
     // поставщик — новые данные) по-прежнему идёт строкой.
-    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !providerSwitch));
+    const methodMoved = !!(was?.source && i.source && was.source !== i.source && (dict.drift || !ownProviderSwitch(was, i)));
     const unseen = !methodMoved && !!seen && hasValue(seen.v) && seen.v !== fmtValue(i);
     if (i.scheduled && !dict.quiet && !methodMoved && ((changed && (dateAdvanced || (sameDate && i.updates && !dict.drift))) || (dateAdvanced && unseen))) {
       releaseGroups.push({ i, was, update: !dateAdvanced });

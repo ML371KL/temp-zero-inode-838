@@ -25,6 +25,9 @@ export function compactHistoryEntryV1(entry) {
   for (const key of HISTORY_DECISION_FIELDS) {
     if (entry.decision[key] !== undefined) decision[key] = entry.decision[key];
   }
+  // Из качества строке нужен только статус (выпуск 2.17.0): счётчики источников и пересмотров — 150 байт на
+  // строку — никто из истории не читает, полная запись лежит в monitoring.decision_log. Место отдано OI площадок.
+  if (decision.quality && typeof decision.quality === "object") decision.quality = { status: decision.quality.status ?? null };
   return { ...entry, decision };
 }
 
@@ -126,7 +129,12 @@ export function pruneDailyInputSummaryV1(daily, { now = Date.now(), keepDays = D
 // Бюджет истории снижен ещё на 25 КБ: проекция 2,838 МБ, запас 162 КБ, а после того как NAV новой линии
 // перестанет быть ровной единицей — около 156 КБ. История при такте 15 минут — около 9,4 суток
 // (примерно 900 строк по 778 байт); семидневная база OI с допуском три дня помещается.
-export const HISTORY_BYTE_BUDGET = 700_000;
+//
+// ПЕРЕСЧЁТ ВЫПУСКА 2.17.0. Строка истории несёт OI восьми площадок вместо четырёх (+100 Б) и только статус
+// качества вместо счётчиков (−150 Б): около 700 Б. Новые поля (прогноз, события, причины качества) добавляют к
+// потолкам 16 КБ. К 22.12 запас на пределах уже был 140 КБ — ниже запаса стража. Бюджет снижен на 45 КБ: запас
+// около 180 КБ, история при такте 15 минут — те же 9,5 суток (примерно 920 строк).
+export const HISTORY_BYTE_BUDGET = 655_000;
 export function boundedPublicHistoryV1(history, { budget = HISTORY_BYTE_BUDGET, minRows = 48, hourlyCut = null } = {}) {
   const rows = [...(history || [])];
   // Мерить обязано ровно ту форму, которая уедет в файл, — см. publicHistoryEntryV1.
@@ -234,16 +242,19 @@ export function publicSnapshotAtLimitsWarningV1(projection) {
 // файла однажды уже останавливал публикацию. Обычный снимок несёт во всех этих полях около 1,5 КБ.
 // Худший случай на живых именах карточек (все 20 голосующих семей и все семь детекторов сменились в
 // одном снимке): tick_diff 3,3 КБ, regime_birth 4,8 КБ, два предупреждения 0,5 КБ, ноги 0,3 КБ.
-// Потолки — с запасом в два с половиной раза и больше; их сумма 34 КБ при капе файла в 3 МБ.
+// Потолки — с запасом в два с половиной раза и больше; их сумма с выпуска 2.17.0 — 50 КБ при капе файла в 3 МБ.
 export const OPTIONAL_FIELD_MAX_BYTES = {
   regime_birth: 12_000,
   tick_diff: 8_000,
   valuation_levels: 2_000,
   data_warnings: 4_000,
+  quality_reasons: 1_500,
+  outlook: 12_000,
+  events: 2_500,
   diagnostics: 6_000,
   etf_legs: 2_000,
 };
-export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "diagnostics"];
+export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "diagnostics"];
 
 const REGIME_LABELS = new Set(["constructive", "unconfirmed_positive", "transition", "deteriorating", "defensive", "insufficient", "emergency",
   "spot_led", "balanced", "overheated_supported", "fragile", "demand_break", "deleveraging", "short_squeeze"]);
@@ -282,7 +293,7 @@ function regimeBirthProblems(value) {
     if (!isIsoTime(record.t)) out.push(`${path}.t: нужна метка времени`);
     if (!REGIME_LABELS.has(record.candidate) || !REGIME_LABELS.has(record.from_candidate) || record.candidate === record.from_candidate) out.push(`${path}: candidate и from_candidate — две разные известные метки режима`);
     if (!numberOrNull(record.price ?? null)) out.push(`${path}.price: число или null`);
-    if (!(record.note === null || record.note === undefined || record.note === "coverage")) out.push(`${path}.note: null или "coverage"`);
+    if (!(record.note === null || record.note === undefined || ["coverage", "rules", "no_previous_fix"].includes(record.note))) out.push(`${path}.note: null, "coverage", "rules" или "no_previous_fix"`);
     out.push(...familyRowProblems(record.families, `${path}.families`), ...detectorRowProblems(record.detectors, `${path}.detectors`));
     if (horizon === "strategic") {
       if (!isObject(record.blocks)) out.push(`${path}.blocks: ожидался объект`);
@@ -350,7 +361,46 @@ function valuationLevelsProblems(value) {
       if (!isNumber(d.percentile) || d.percentile < 0 || d.percentile > 100) out.push("valuation_levels.deep.percentile: число 0…100");
     }
   }
+  // Выпуск 2.17.0: когда пол капитуляции снимется, если цена останется на месте.
+  if (value.floor_exit !== undefined) {
+    const x = value.floor_exit;
+    if (!isObject(x) || !isNumber(x.price_usd) || x.price_usd <= 0 || !isNumber(x.drift_week_pct)) out.push("valuation_levels.floor_exit: нужны цена и темп порога");
+    else {
+      for (const key of ["first_clear_fix", "exit_fix"]) if (!(x[key] === null || isIsoTime(x[key]))) out.push(`valuation_levels.floor_exit.${key}: момент фикса или null`);
+      if (x.exit_fix !== null && !(x.first_clear_fix !== null && Date.parse(x.exit_fix) >= Date.parse(x.first_clear_fix))) out.push("valuation_levels.floor_exit: снятие раньше первого фикса без «дёшево»");
+    }
+  }
   return out;
+}
+// Причины сниженного качества — словами (выпуск 2.17.0).
+function qualityReasonsProblems(value) {
+  if (!Array.isArray(value)) return ["quality_reasons: ожидался массив"];
+  return value.flatMap((x, i) => isObject(x) && isText(x.code) && isText(x.text) ? [] : [`quality_reasons[${i}]: нужны code и text`]);
+}
+// Блок «Куда может пойти цена» (выпуск 2.17.0). Пустой блок законен, но называет причину.
+const OUTLOOK_REASONS = new Set(["no_options", "options_stale", "no_price", "no_expiry", "failed"]), HISTORY_STATES = new Set(["above", "mixed", "below_200d", "below_200w"]);
+function outlookProblems(value) {
+  if (!isObject(value) || !isIsoTime(value.at) || !Array.isArray(value.horizons) || !Array.isArray(value.trail)) return ["outlook: нужны at, horizons и trail"];
+  const out = [], pctOk = x => isNumber(x) && x >= 0 && x <= 100;
+  if (value.horizons.length ? value.reason !== null : !OUTLOOK_REASONS.has(value.reason)) out.push("outlook.reason: у пустого блока — причина, у полного — null");
+  if (!(value.history_state === null || HISTORY_STATES.has(value.history_state))) out.push("outlook.history_state: неизвестное состояние тренда");
+  value.horizons.forEach((h, i) => {
+    const path = `outlook.horizons[${i}]`, pair = x => Array.isArray(x) && x.length === 2 && x.every(v => isNumber(v) && v > 0) && x[0] < x[1];
+    if (!isObject(h) || !isText(h.expiry) || !/^\d{4}-\d\d-\d\d$/.test(h.expiry) || !isNumber(h.days) || !(h.days > 0)) { out.push(`${path}: нужны expiry и days`); return; }
+    if (!pair(h.range68) || !pair(h.range90) || !isNumber(h.median) || h.range90[0] > h.range68[0] || h.range90[1] < h.range68[1] || h.median < h.range68[0] || h.median > h.range68[1]) out.push(`${path}: границы обязаны вкладываться одна в другую`);
+    if (!isNumber(h.oi_btc) || !isNumber(h.iv_pct) || !(h.iv_pct > 0)) out.push(`${path}: нужны oi_btc и iv_pct`);
+    if (!Array.isArray(h.levels) || !h.levels.every(l => isObject(l) && isNumber(l.usd) && ["above", "below"].includes(l.side) && pctOk(l.p) && numberOrNull(l.day) && numberOrNull(l.week))) out.push(`${path}.levels: нужны usd, side, p, day и week`);
+  });
+  if (value.risk !== null) {
+    const r = value.risk;
+    if (!isObject(r) || !pctOk(r.target_pct) || !isNumber(r.month_move_pct) || r.month_move_pct < 0 || !Array.isArray(r.losses) || !r.losses.every(l => isObject(l) && isText(l.expiry) && isNumber(l.low68_pct) && isNumber(l.low90_pct) && l.low90_pct <= l.low68_pct)) out.push("outlook.risk: нужны доля, месячное колебание и потери на нижних границах");
+  }
+  if (!value.trail.every((p, i) => isObject(p) && isIsoTime(p.t) && isObject(p.e) && (i === 0 || Date.parse(p.t) >= Date.parse(value.trail[i - 1].t)))) out.push("outlook.trail: точки по возрастанию времени");
+  return out;
+}
+function eventsProblems(value) {
+  if (!Array.isArray(value)) return ["events: ожидался массив"];
+  return value.flatMap((e, i) => isObject(e) && isText(e.key) && isText(e.title) && isIsoTime(e.at) && /^https:\/\//.test(String(e.url || "")) && (e.oi_btc === undefined || isNumber(e.oi_btc)) && (i === 0 || Date.parse(e.at) >= Date.parse(value[i - 1]?.at)) ? [] : [`events[${i}]: нужны key, title, at по возрастанию и ссылка`]);
 }
 function dataWarningsProblems(value) {
   if (!Array.isArray(value)) return ["data_warnings: ожидался массив"];
@@ -386,6 +436,9 @@ const OPTIONAL_FIELD_CHECKS = {
   tick_diff: tickDiffProblems,
   valuation_levels: valuationLevelsProblems,
   data_warnings: dataWarningsProblems,
+  quality_reasons: qualityReasonsProblems,
+  outlook: outlookProblems,
+  events: eventsProblems,
   diagnostics: diagnosticsProblems,
   etf_legs: etfLegsProblems,
 };
