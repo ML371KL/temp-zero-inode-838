@@ -6,14 +6,15 @@
  *   - режим, полы и доля — движок docs/policy-v3-candidate.mjs (суточный фикс, хешрейт по 30-дневным
  *     средним, «дёшево» по согласию двух окон MVRV, тренд по закрытому дню, пол восстановления 40/60/80,
  *     без потолка эйфории и «Дистрибуции»); с ревизии 2 набора (движок ревизии 3) — авария по разбросу
- *     площадок только с подтверждением, выход пола капитуляции по трём фиксам, OI в монетах;
+ *     площадок только с подтверждением, выход пола капитуляции по трём фиксам, OI в монетах; с ревизии 3
+ *     (движок ревизии 4) — биржевое предложение не голосует в «Спросе», ниже 200-недельной средней тренд −1;
  *   - исполнение — docs/execution-policy-v1.mjs.
  *
  * Прежний набор btc-decision-suite-v1 не изменён и продолжает считаться: он даёт баллы семей и
  * ведётся в мониторе отдельной линией. Любая правка движка или этого файла меняет contract_sha256.
  * Правило, меняющее цель при тех же входах, вводится только записью решения владельца: ревизией этого
- * набора (ревизия 2 — 05.12.2026) либо новым набором. Хэш прежней ревизии остаётся известным
- * (superseded_revisions): её решения лежат в журнале и в снимке, с которого стартует выпуск.
+ * набора (ревизия 2 — 05.12.2026, ревизия 3 — 22.12.2026) либо новым набором. Хэши прежних ревизий известны
+ * (superseded_revisions): их решения лежат в журнале и в снимке, с которого стартует выпуск.
  */
 
 import { POLICY_V3_CANDIDATE, allocationDecisionV3, blockScoresV1Port, capitulationFloorStepV3, dailyHysteresisStepV3, fixClockV3, integrityConfirmStepV3, integrityPartsV3, macroShockStateV1Port, mvrvDeepPercentileV3, recoveryStateV1Port, scoreExchangeSupplyV3, scoreNetworkV3, scoreOiQualityV3, scoreTrendV3, scoreValuationV3, strategicCandidateV1Port, strategicCriticalV1Port } from "./policy-v3-candidate.mjs";
@@ -58,11 +59,28 @@ export const POLICY_SUITE_V3_REVISION_2_RECORD=deepFreeze({
   review:"Форвард: аварийные эпизоды и «ожидания подтверждения» видны в журнале решений (decision.inputs.integrity) и в журнале смен цели; дни пола капитуляции и его снятия — в журнале смен цели; монитор сравнивает боевую линию с policy_v1_frozen, «тремя средними» и постоянной долей, как и раньше.",
 });
 
+// Ревизия 3 набора (выпуск 2.17.0). Числа — в changes движка ревизии 4.
+export const POLICY_SUITE_V3_REVISION_3_RECORD=deepFreeze({
+  revision:3,
+  approved_by:"owner",
+  approved_at:"2026-12-22",
+  objective:"Снять с боевого режима вход, который ломается чаще, чем помогает, и балл, знак которого обратен истории.",
+  basis:"Разбор 22.12.2026 (audit-838-2026-12-22, разделы 2, 5, 6 и 8). «Биржевое предложение» с июля ломалось трижды и участвовало в 8 сменах цели из 26; 22.12 ложные +2 балла вели цель с 40 на 45 %. «Ниже 200-недельной средней» давало −2 — «разлом», а с 2014 года после таких дней цена через 90 дней была выше в 71 % случаев.",
+  what_changes:[
+    "exchange_supply_not_voting: семья «Биржевое предложение» не голосует в блоке «Спрос»; подтверждением детектора восстановления остаётся",
+    "trend_below_200w: цена ниже 200-недельной средней — балл тренда −1, а не −2",
+  ],
+  numbers:"Фикс 06:00 UTC, настоящие задержки публикации, 10 б.п. на оборот; годовых, % / Sharpe / просадка, %. С 06.2018: 36,0 / 1,23 / −34 против 35,1 / 1,20 / −35. Эра ETF с 03.2024: 15,6 / 0,72 против 15,0 / 0,68. Смен цели в год: 26 против 33. По годам: 2018 +5,4 против +6,7 %, 2022 +0,9 против −6,0 %, 2025 +5,1 против +8,2 %. Без подтверждения восстановления от бирж хуже: 31,1 / 1,12 — поэтому в детекторе они остаются.",
+  unchanged:"Лестница, баллы остальных семей, полосы блоков, дерево гейтов, суточный фикс, оба пола и их пороги, аварийный режим, исполнение. Запертые секции модели v1 не тронуты; линия policy_v1_frozen и линии атрибуции v1_* считаются по правилам v1.",
+  expectation:"Меньше смен цели от ошибок одного входа. Разница доходности на истории — в пределах шума и доводом не служит.",
+  review:"Монитор сравнивает боевую линию с policy_v1_frozen, «тремя средними» и постоянной долей. Балл «Биржевого предложения» публикуется дальше: видно, что он дал бы блоку.",
+});
+
 export const POLICY_SUITE_V3=Object.freeze({
   id:"btc-decision-suite-v3",
   version:3,
-  revision:POLICY_SUITE_V3_REVISION_2_RECORD.revision,
-  revised_at:POLICY_SUITE_V3_REVISION_2_RECORD.approved_at,
+  revision:POLICY_SUITE_V3_REVISION_3_RECORD.revision,
+  revised_at:POLICY_SUITE_V3_REVISION_3_RECORD.approved_at,
   status:"live",
   approved_at:POLICY_SUITE_V3_DECISION_RECORD.approved_at,
   historical_recalibration:"disabled",
@@ -71,15 +89,16 @@ export const POLICY_SUITE_V3=Object.freeze({
   decision_engine_revision:POLICY_V3_CANDIDATE.revision,
   // SHA-256 текста docs/policy-v3-candidate.mjs (переводы строк LF). Сверяется замок-тестом: движок
   // целиком, включая неэкспортируемый шаг линии, входит в обязательство набора.
-  engine_module_sha256:"ae798b38687df30eabcd4c2aa5872f4216d9c8df932630d8bee6ee8a0075eaac",
+  engine_module_sha256:"691802ce5b7c65cbef77f088e85a0531b68ac04eb8c1c261c090d0ef08d30f27",
   model_policy_id:MODEL_POLICY_V1.id,
   execution_policy_id:EXECUTION_POLICY_V1.id,
-  contract_sha256:"ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28",
+  contract_sha256:"d32ac6650a305582433027bb842ecde27fea15d93a49fedfb312467e7b4e721b",
   // Прежние ревизии набора: их решения лежат в журнале и в снимке, с которого стартует выпуск. Правило
   // доли у них то же (allocationDecisionV3 от режима, ступени пола и пола капитуляции), поэтому запись
   // прежней ревизии воспроизводится нынешним кодом; принимается она только как стартовый снимок выпуска.
   superseded_revisions:Object.freeze([
     Object.freeze({revision:1,approved_at:"2026-11-20",engine_revision:2,engine_module_sha256:"8a3f1aec058428a65065fff7b59bd2637c788bbf1cdc1434623040ac71ddd3c0",contract_sha256:"8bee895487aece7561e2aa347f205b36b3800bf13fa82987b6ea29b084e422ab",last_commit:"ed5784d45c86b19109f65f77622fe93687545e1f"}),
+    Object.freeze({revision:2,approved_at:"2026-12-05",engine_revision:3,engine_module_sha256:"ae798b38687df30eabcd4c2aa5872f4216d9c8df932630d8bee6ee8a0075eaac",contract_sha256:"ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28",last_commit:"b8c97a71d59fef5a4e0ae75b1c0e7c4eef57b01e"}),
   ]),
 });
 
@@ -112,7 +131,7 @@ export function policySuiteContractV3(){
     model:MODEL_POLICY_V1,
     execution:EXECUTION_POLICY_V1,
     decision_record:POLICY_SUITE_V3_DECISION_RECORD,
-    revision_records:[POLICY_SUITE_V3_REVISION_2_RECORD],
+    revision_records:[POLICY_SUITE_V3_REVISION_2_RECORD,POLICY_SUITE_V3_REVISION_3_RECORD],
   };
 }
 

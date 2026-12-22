@@ -421,8 +421,8 @@ for(const [re,why] of [
     const cards=mk({now,scores,mvrv}).metrics,fam=Object.fromEntries(Object.entries(FAM).map(([block,f])=>[block,Object.fromEntries(Object.entries(f).map(([family,id])=>[family,cards.find(m=>m.id===id).score]))]));
     const valuation=E3.scoreValuationV3({percentile:mvrv,percentileDeep:deep});fam.cycle.valuation=valuation.score;
     for(const [family,score] of Object.entries(own))fam[OWN[family]][family]=score;
-    const blocks=E3.blockScoresV1Port(fam),shock=E3.macroShockStateV1Port(fam.macro),recovery=E3.recoveryStateV1Port({anchor:valuation.anchor,trend:fam.cycle.trend,etf:fam.demand.etf,exchangeSupply:fam.demand.exchange_supply});
-    return{candidate:E3.strategicCandidateV1Port({families:fam,criticalOk:true,hardOverride:hard,macroShockState:shock,distributionState:"calm",recoveryState:recovery.state}),families:fam,blocks,macro_shock_state:shock,recovery,valuation,
+    const mute=E3.POLICY_V3_CANDIDATE.scoring.non_voting_families,blocks=E3.blockScoresV1Port(fam,mute),shock=E3.macroShockStateV1Port(fam.macro),recovery=E3.recoveryStateV1Port({anchor:valuation.anchor,trend:fam.cycle.trend,etf:fam.demand.etf,exchangeSupply:fam.demand.exchange_supply});
+    return{candidate:E3.strategicCandidateV1Port({families:fam,criticalOk:true,hardOverride:hard,macroShockState:shock,distributionState:"calm",recoveryState:recovery.state,exclude:mute}),families:fam,blocks,macro_shock_state:shock,recovery,valuation,
       record:{mvrv_percentile:mvrv,mvrv_percentile_deep:deep,deep_window_used:deep!=null,observed:{closed_day:new Date(now-DAY).toISOString().slice(0,10)}}};
   }
   // fix — чем входы на фиксе отличались от нынешних (по умолчанию фикс видел то же, что видно сейчас); strategic —
@@ -473,14 +473,14 @@ for(const [re,why] of [
     for(const key of ["capitulation_floor","recovery_anchor"]){const l=levelOf(base,key);assert.ok(l.price_usd_deep<l.price_usd&&l.rule_price_usd===l.price_usd_deep,`фикстура: у порога ${key} цена правила — цена окна всей истории, меньшая из двух`);}
     assert.equal(bw.ok,true,"копия дерева гейтов обязана воспроизводить кандидата правила из live_inputs");assert.equal(bw.rule,"неблагоприятен только Макро → «переходный»");assert.equal(bw.note,null);
     const bt=V.triggersOf(base,now),bdn=bt.find(x=>x.dir==="dn"),bup=bt.find(x=>x.dir==="up");
-    assert.equal(bdn.pct,5);assert.equal(plain(bdn.text),"Спрос — в неблагоприятную (3 полушага) · на первом же фиксе","понижение принимается на первом же фиксе");
-    assert.equal(bup.pct,95);assert.equal(plain(bup.text),"Макро — в благоприятную (8 полушагов) · на втором фиксе подряд","повышение — на втором фиксе подряд");
+    assert.equal(bdn.pct,5);assert.equal(plain(bdn.text),"Спрос — в неблагоприятную (2 полушага) · на первом же фиксе","понижение принимается на первом же фиксе; полушаг семьи — из трёх голосующих, без бирж");
+    assert.equal(bup.pct,100);assert.equal(plain(bup.text),"Макро — в нейтральную (3 полушага), Спрос — в благоприятную (4 полушага) · на втором фиксе подряд","повышение — на втором фиксе подряд");
     assert.deepEqual(V.holdOf(base),[],"режим равен кандидату и повышений не ждёт — под вердиктом пусто");
     assert.equal(plain(V.levelsText(base)).split(" · ")[0],`следующий фикс — ${fixAt}`,"срок ближайшего решения стоит на первом экране");
     assert.match(plain(V.leadOf(base,now).text),/^Цель 45 % без изменений с \d\d\.\d\d — действий нет$/);
     for(const x of screen(base,now))assert.doesNotMatch(x,/снимк|удержание|48 ч/,`среднесрок набора v3 решается на фиксе, а экран говорит о снимках: «${x}»`);
     // Браузер цель не считает: числа ступеней — те, что стоят в снимке, даже если они «неправильные».
-    const odd=mk3({now,events:[[900,"deteriorating",20],[17*24,"transition",45]]});odd.decision.regime_targets_pct={...odd.decision.regime_targets_pct,defensive:7,unconfirmed_positive:93};
+    const odd=mk3({now,events:[[900,"deteriorating",20],[17*24,"transition",45]]});odd.decision.regime_targets_pct={...odd.decision.regime_targets_pct,defensive:7,constructive:93};
     assert.equal(V.triggersOf(odd,now).find(x=>x.dir==="dn").pct,7,"число нижней ступени обязано прийти из regime_targets_pct снимка");assert.equal(V.triggersOf(odd,now).find(x=>x.dir==="up").pct,93);
     // Баллы сети, бирж, оценки и тренда — те, что считает правило: дорожки и расчёт сходятся с ними, а не с карточками.
     const ownTrend=mk3({now,own:{trend:0},events:[[900,"deteriorating",20],[17*24,"transition",45]]}),oc=V.blockRows(ownTrend).find(r=>r.key==="cycle");
@@ -551,7 +551,17 @@ for(const [re,why] of [
     assert.equal(V.blockRows(half).find(r=>r.key==="cycle").families.find(f=>f.id==="mvrv_cycle").score,0,"балл оценки в расчёте — правила (0), а не карточки (+1)");
     assert.deepEqual(V.ruleScore(half,half.metrics.find(m=>m.id==="mvrv_cycle")),{score:0,why:"«дёшево» — по двум окнам MVRV"},"карточка оценки называет балл боевого правила, когда он расходится с её баллом");
     assert.deepEqual(V.ruleScore(ownTrend,ownTrend.metrics.find(m=>m.id==="trend_regime")),{score:0,why:"тренд — по закрытому дню"});
-    assert.ok(base.metrics.every(m=>V.ruleScore(base,m)===null),"без расхождения балл правила на карточке не печатается");
+    assert.deepEqual(base.metrics.filter(m=>V.ruleScore(base,m)!==null).map(m=>m.id),["exchange_supply"],"без расхождения балл правила на карточке не печатается — кроме семьи без голоса");
+    // Ревизия 3 набора: биржевое предложение в «Спросе» не голосует. Дорожка, пункты и полушаги — по трём семьям; балл
+    // бирж назван отдельно; у снимка с решением прежней ревизии (стартовый снимок выпуска) блок посчитан с биржами.
+    const exch=mk3({now,scores:{exchange_supply:2},events:[[900,"deteriorating",20],[17*24,"transition",45]]}),xd=V.blockRows(exch).find(r=>r.key==="demand"),bd=V.blockRows(base).find(r=>r.key==="demand");
+    assert.deepEqual([xd.n,xd.score,xd.families.some(f=>f.id==="exchange_supply"),xd.muted.map(f=>f.score)],[3,bd.score,false,[2]],"балл бирж блок не двигает и назван отдельно");
+    assert.deepEqual(V.ruleScore(exch,exch.metrics.find(m=>m.id==="exchange_supply")),{score:2,why:"в среднесроке не голосует, только подтверждает восстановление"});
+    assert.ok(Math.abs(xd.families.reduce((a,f)=>a+f.contrib,0)-xd.score)<.01,"пункты трёх семей в сумме дают балл блока");
+    const oldRev=structuredClone(exch);oldRev.decision.policy_hash="ba35a89352b7e2d903b9c0cdc89c9fa2534fe077b325502e1682a2c93824fb28";
+    assert.deepEqual([V.blockRows(oldRev).find(r=>r.key==="demand").n,V.blockRows(oldRev).find(r=>r.key==="demand").muted],[4,[]],"решение прежней ревизии показано по её составу семей");
+    const deepTrend=mk3({now,scores:{trend_regime:-2},own:{trend:-1},events:[[900,"deteriorating",20],[17*24,"transition",45]]});
+    assert.deepEqual(V.ruleScore(deepTrend,deepTrend.metrics.find(m=>m.id==="trend_regime")),{score:-1,why:"ниже 200-недельной средней — тоже −1"});
     // Округление не переносит перцентиль через порог: 10,3 не печатается «10-м».
     const edge=mk3({now,mvrv:10.3,deep:9,scores:allAdverse,events:[[900,"transition",45],[100,"defensive",5]]});
     assert.ok(lines(V.triggersOf(edge,now)).includes(`пол капитуляции: MVRV ≤ 10-го пц — ниже ${RP.cap} (сейчас 10,3-й пц за 4 года, 9-й по всей истории)`));
