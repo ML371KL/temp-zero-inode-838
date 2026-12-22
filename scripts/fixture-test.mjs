@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { fetchCftc, fetchDerivatives, fetchSpot, fetchPegs, parseFred, quoteDispersion, quoteGroupPrices } from "./fetch-snapshot.mjs";
+// Сборщик читает прошлое состояние при загрузке модуля. На сервере это боевой кэш: 22.12.2026 тест нашёл в нём книгу
+// опционов предыдущего такта, упал и на 45 минут остановил публикацию. Поэтому состояние — заведомо пустое.
+process.env.PREVIOUS_STATE=".state/__test_absent__.json";process.env.PREVIOUS_PUBLIC=".state/__test_absent__.json";
+const { fetchCftc, fetchDerivatives, fetchSpot, fetchPegs, parseFred, quoteDispersion, quoteGroupPrices } = await import("./fetch-snapshot.mjs");
 
 const now=Date.now();
 const mon=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
