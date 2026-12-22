@@ -1,3 +1,4 @@
+import { PAGE_FILES, pageSource } from "./page-source.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import assert from "node:assert/strict";
 const y=readFileSync(new URL("../.github/workflows/snapshot.yml",import.meta.url),"utf8");
@@ -123,7 +124,7 @@ assert.doesNotMatch(y,/::error::[^\n]*SOSO/,"SOSO_API_KEY обязан оста�
   const collectStep=y.slice(y.indexOf("Собрать live-кандидата"),y.indexOf("Проверить live-кандидата"));
   assert.match(collectStep,/SOSO_API_KEY/,"дополняющий слой должен получать ключ, если он задан");
 }
-const html=readFileSync(new URL("../docs/index.html",import.meta.url),"utf8");
+const html=pageSource();
 assert.match(html,/id="uiVersion"/,"dynamic UI version element missing");
 assert.match(html,/SNAP\.version/,"UI version is not tied to snapshot version");
 // No literal version may be baked into the markup: it silently desynchronises from package.json.
@@ -194,5 +195,5 @@ assert.match(y,/^\s*issues:\s*write\s*(#.*)?$/m,"snapshot workflow needs issues:
   assert.ok(inRunMonitorAt>y.indexOf("Опубликовать снимок в R2"),"in-run monitor must run AFTER the R2 publish");
   assert.ok(inRunMonitorAt>y.indexOf("Сохранить снимок в репозиторий"),"in-run monitor must run AFTER the snapshot commit");
 }
-for(const asset of ["index.html","policy-v1.mjs","model-policy-v1.mjs","execution-policy-v1.mjs","policy-suite-v1.mjs","action-gate-v1.mjs","policy-v2-candidate.mjs","policy-v3-candidate.mjs","policy-suite-v3.mjs","shadow-hypotheses-v1.mjs","outlook-reference-v1.mjs"])assert.ok(monitorScript.includes(`"${asset}"`),`external monitor does not check ${asset}`);
+for(const asset of ["index.html","policy-v1.mjs","model-policy-v1.mjs","execution-policy-v1.mjs","policy-suite-v1.mjs","action-gate-v1.mjs","policy-v2-candidate.mjs","policy-v3-candidate.mjs","policy-suite-v3.mjs","shadow-hypotheses-v1.mjs","outlook-reference-v1.mjs",...PAGE_FILES])assert.ok(monitorScript.includes(`"${asset}"`),`external monitor does not check ${asset}`);
 console.log("Workflow static tests OK");

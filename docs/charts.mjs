@@ -17,8 +17,10 @@ const logTicks=(lo,hi,want)=>{const t=TICKS.filter(v=>v>lo*1.03&&v<hi*.97);if(t.
 // Подписи на одном краю не налезают: раздвигаются от середины, порядок сохраняется.
 export function spread(items,gap,lo,hi){
   const a=items.map(x=>({...x,ly:x.y})).sort((p,q)=>p.y-q.y);
-  for(let n=0;n<60;n++){let moved=false;for(let i=1;i<a.length;i++){const d=gap-(a[i].ly-a[i-1].ly);if(d>.01){a[i].ly+=d/2;a[i-1].ly-=d/2;moved=true}}
-    if(a.length){const over=lo-a[0].ly;if(over>.01){a[0].ly=lo;moved=true}const last=a.at(-1);if(last.ly>hi+.01){last.ly=hi;moved=true}}if(!moved)break}
+  // Слипшиеся подписи собираются в группу вокруг своей середины; группы, которые столкнулись, сливаются.
+  let g=a.map((x,i)=>({from:i,to:i,mid:x.y}));const top=q=>q.mid-(q.to-q.from)/2*gap,fit=q=>{const h=(q.to-q.from)/2*gap;q.mid=Math.max(lo+h,Math.min(hi-h,q.mid));return q};g.forEach(fit);
+  for(let i=1;i<g.length;){const p=g[i-1],q=g[i];if(top(q)-(top(p)+(p.to-p.from)*gap)>=gap-1e-6){i++;continue}const k=p.to-p.from+1,m=q.to-q.from+1;g.splice(i-1,2,fit({from:p.from,to:q.to,mid:(p.mid*k+q.mid*m)/(k+m)}));i=Math.max(1,i-1)}
+  for(const q of g)for(let i=q.from;i<=q.to;i++)a[i].ly=top(q)+(i-q.from)*gap;
   return a;
 }
 const months=(t0,t1)=>{const out=[],d=new Date(t0);d.setDate(1);d.setHours(0,0,0,0);for(;;){d.setMonth(d.getMonth()+1);if(d.getTime()>t1)return out;out.push(d.getTime())}};
