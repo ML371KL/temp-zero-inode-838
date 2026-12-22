@@ -113,7 +113,7 @@ function causeOf(r){
   if(r.s2==="emergency"&&r.s1!=="emergency")return"Аварийный режим: сбой на рынке";
   if(r.s1==="emergency"&&r.s2!=="emergency")return"Сбой прошёл, доля вернулась";
   if(on.includes("capitulation_floor"))return"BTC стал исторически дёшев: включён пол капитуляции";
-  if(off.includes("capitulation_floor")&&r.s1===r.s2)return"BTC перестал быть исторически дёшев: снят пол капитуляции";
+  if(off.includes("capitulation_floor")&&r.s1===r.s2)return"BTC перестал быть исторически дешёвым: снят пол капитуляции";
   if(on.includes("recovery_floor"))return`Появились признаки разворота: включён пол восстановления${fam.length?`. ${fam.join(", ")}`:""}`;
   if(off.includes("recovery_floor")&&r.s1===r.s2)return`Признаки разворота пропали: снят пол восстановления${fam.length?`. ${fam.join(", ")}`:""}`;
   if(r.s1&&r.s2&&r.s1!==r.s2)return`Режим ${reg(r.s1)} → ${reg(r.s2)}${because}`;
