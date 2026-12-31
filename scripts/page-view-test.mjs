@@ -218,7 +218,7 @@ for(let weekday=0;weekday<7;weekday++){
   assert.deepEqual([r1,r2,r3].map(s=>s.decision.target_pct),[40,60,80]);
   for(const [s,n,t] of [[r1,1,40],[r2,2,60],[r3,3,80]]){const l=V.reasonOf(s,now).lines.map(plain).join(" ");assert.ok(l.includes(`Поэтому доля не меньше ${t} %: это пол восстановления, ступень ${n} из 3.`),l);assert.ok(l.includes("признаки разворота — 2 из 3"))}
   const t1=steps(r1,now),t2=steps(r2,now),t3=steps(r3,now);
-  assert.deepEqual([t1[0].dir,t1[0].pct,t1[0].more,t1[0].title,t1[0].text,t1[0].when],["dn",5,true,"Признаки разворота пропадут",`Нужно два из трёх, сейчас 2, и цена ниже ${recPx}.`,onFix],"первым стоит снятие пола, который держит долю");
+  assert.deepEqual([t1[0].dir,t1[0].pct,t1[0].more,t1[0].title,t1[0].text,t1[0].when],["dn",5,false,"Признаки разворота пропадут",`Нужно два из трёх, сейчас 2, и цена ниже ${recPx}.`,onFix],"первым стоит снятие пола, который держит долю");
   assert.deepEqual([t1[1].pct,t1[1].title,t1[1].when,t2[0].pct,t2[1].pct],[60,"Признаки разворота продержатся ещё день",onFix,5,80]); // режим подняли сами признаки: пропадут они — и он падает в тот же день, а не остаётся на 45
   assert.deepEqual(t1[0].checks.map(c=>[c.label,c.ok]),[["Тренд цены",false],["Потоки в ETF",true],["Запас на биржах",true]]);
   assert.ok(!t3.some(x=>/продержатся/.test(x.title)),"на последней ступени следующей нет");for(const t of [t1,t2,t3])assert.ok(!t.some(x=>x.pct===0),"при поле нижней строкой снова названа авария");

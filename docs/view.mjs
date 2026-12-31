@@ -315,7 +315,7 @@ export function stepsOf(S,now,w=whyOf(S)){
   // Пол, который держит долю: первым стоит его снятие.
   const cur=Object.fromEntries(w.rows.map(r=>[r.key,r.band])),own=!!liveIn(S)&&w.ok;
   if(b.includes("recovery_floor")&&fin(base)){const after=own?sharesAhead(S,{live:false})(candOf(cur,{...F,rec:"calm"}),0).pct:Math.max(base,F.cheap?CAP:0);
-    if(after<target)first.push({dir:"dn",pct:after,more:true,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
+    if(after<target)first.push({dir:"dn",pct:after,more:after>V3.ladder.defensive,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
   else if(b.includes("capitulation_floor")&&fin(base)){const after=capGone(S,F,w);if(fin(after)&&after<target)first.push({dir:"dn",pct:after,...capExit(S,F,now,after)})}
   let up=null,dn=null;
   // Если к этому дню режим сам даёт больше пола, строку называет режим.

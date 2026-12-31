@@ -99,7 +99,7 @@ function renderPlot(){
   $("range").hidden=!can;$("range").innerHTML=seg("range",[["days",M.title],["four",`4${NB}года`],["all",`С${NB}${ARCHIVE?.from.slice(0,4)}`]],M.range);
   // На паузе доли не видно нигде: ни в пояснении к уровням, ни в подписи порога.
   $("cap2").textContent=Q.priceSense(SNAP,X,!PAUSE);drawPlot();
-  const N=Q.linesOf(SNAP,!PAUSE).names,key=[["price","цена"],["ln-w",N.w],["ln-d",N.d],["ln-c",N.c],["ln-m",N.m]];$("leg").innerHTML=key.map(([c,n])=>`<span><svg viewBox="0 0 22 8"><path class="${c}" d="M1 4H21"/></svg>${esc(n)}</span>`).join("");
+  const N=Q.linesOf(SNAP,!PAUSE).names,key=[["ln-p","цена"],["ln-w",N.w],["ln-d",N.d],["ln-c",N.c],["ln-m",N.m]];$("leg").innerHTML=key.map(([c,n])=>`<span><svg viewBox="0 0 22 8"><path class="${c}" d="M1 4H21"/></svg>${esc(n)}</span>`).join("");
 }
 function drawPlot(){
   const M=PLOT;if(!M)return;const L=Q.linesOf(SNAP,!PAUSE),G=C.plot(M,{w:wide($("plot")),phone:PHONE(),at:AT,names:L.names,mark:L.mark,price:SNAP.price}),q=AT===null||AT>=M.pts.length-1?null:M.pts[AT],share=q&&q.t>=M.first?Q.shareOn(SNAP,q.t):null;
