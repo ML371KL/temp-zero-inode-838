@@ -245,11 +245,11 @@ export function stepsAhead(S,{cand,live,cheap},n){
   for(let i=0;i<n;i++){r=dailyHysteresisStepV3(r,cand);rung=live?Math.min(FL.length,rung+1):0;cap=capitulationFloorStepV3(cap,cheap);out.push({regime:r.s,rung,cap:cap.cf===1})}
   return out;
 }
-// Доля на решении k (0 — ближайшее), если режим по данным станет cand, а оценка, признаки разворота и шок не изменятся. Доли режимов — из снимка
+// Доля на решении k (0 — ближайшее), если режим по данным станет cand; «дёшево» и признаки разворота — нынешние или заданные. Доли режимов — из снимка
 // (regime_targets_pct, с полами, какие стоят сейчас); пол уходит — из лестницы правил. floor — только полы.
-function sharesAhead(S){
-  const R=isObj(S.decision?.regime_targets_pct)?S.decision.regime_targets_pct:{},F=factsOf(S),rung=floorOf(S).rung,had=!!capState(S),live=F.rec==="good"&&F.shock!=="fired",fl=n=>n?FL[n-1]:0;
-  const at=(cand,k)=>{const x=stepsAhead(S,{cand,live,cheap:F.cheap},k+1).at(-1),floor=Math.max(fl(x.rung),x.cap?CAP:0),own=x.rung<rung||(had&&!x.cap)?V3.ladder[x.regime]:R[x.regime];return{pct:fin(own)?Math.max(own,floor):null,byRegime:fin(own)&&V3.ladder[x.regime]>floor}};
+function sharesAhead(S,o={}){
+  const R=isObj(S.decision?.regime_targets_pct)?S.decision.regime_targets_pct:{},F=factsOf(S),rung=floorOf(S).rung,had=!!capState(S)||arr(S.decision?.binding_overlays).includes("capitulation_floor"),live=o.live??(F.rec==="good"&&F.shock!=="fired"),cheap=o.cheap??F.cheap,fl=n=>n?FL[n-1]:0;
+  const at=(cand,k)=>{const x=stepsAhead(S,{cand,live,cheap},k+1).at(-1),floor=Math.max(fl(x.rung),x.cap?CAP:0),own=x.rung<rung||(had&&!x.cap)?V3.ladder[x.regime]:R[x.regime];return{pct:fin(own)?Math.max(own,floor):null,byRegime:fin(own)&&V3.ladder[x.regime]>floor}};
   return liveIn(S)?at:cand=>({pct:R[cand]??null,byRegime:true});
 }
 // Режим по свежим данным, если он уже не тот, что действует. Ухудшение принимается сразу, улучшение — на второй день подряд.
@@ -287,17 +287,24 @@ export function closedBelowCap(S){
   if(!fin(px)||!fin(close)||typeof day!=="string"||!(close<px)||(typeof mv==="string"&&mv.slice(0,10)>=day))return null;
   return{day:dateWord(day),close,px};
 }
-function capExit(S,F,now){
+// Доля в день, когда пол капитуляции снимется: цена выше порога, поэтому «дёшево» больше не добавляет балла циклу, а до снятия проходит столько
+// решений, сколько осталось в счёте. Режим за это время может и улучшиться — тогда доля не упадёт, и строки нет.
+function capGone(S,F,w){
+  if(!liveIn(S)||!w.ok)return S.decision.base_target_pct;const c=capState(S),k=c?c.need-c.clear_fixes-1:0,cur=Object.fromEntries(w.rows.map(r=>[r.key,r.band])),cyc=w.rows.find(r=>r.key==="cycle"),val=F.val>0?0:F.val;
+  if(F.val>0&&fin(cyc?.score))cur.cycle=bandOf(cyc.score-50*F.val/cyc.n);
+  return sharesAhead(S,{cheap:false})(candOf(cur,{...F,val}),k).pct;
+}
+function capExit(S,F,now,pct){
   const c=capState(S),need=c?.need??1,px=rulePx(S,"capitulation_floor"),X=isObj(S.valuation_levels?.floor_exit)?S.valuation_levels.floor_exit:null,drift=X&&fin(X.drift_week_pct)?X.drift_week_pct:null;
   const bar=px?`закрытие выше порога, сегодня он ${kusd(px,1)}${drift?` и${NB}${drift<0?"опускается":"растёт"} на${NB}${num(Math.abs(drift),1)}${NB}% в${NB}неделю`:""}`:`цена вне ${VAL.cheap_max_percentile}${NB}% самых дешёвых дней`;
   const text=`${need>1?`${cap1({2:"два",3:"три",4:"четыре"}[need]||String(need))} дня подряд ${bar}`:cap1(bar)}.${c?.clear_fixes?` Уже ${c.clear_fixes} из${NB}${need}.`:""}`;
   // Срок — тот же диапазон, что в «Дальше»: дата сильно зависит от цены. Без пути доли — срок при нынешней цене.
-  const N=nextOf(S,now),same=N?.when&&pathOf(S)?.moves[0]&&!pathOf(S).moves[0].overlays.includes("capitulation_floor");
+  const N=nextOf(S,now),same=N?.when&&pathOf(S)?.moves[0]?.pct===pct&&!pathOf(S).moves[0].overlays.includes("capitulation_floor");
   const when=same?`${N.when}${N.range?`, если цена останется ${N.range}`:N.loose?"":", если цена и данные не изменятся"}`:X&&fin(X.price_usd)?(fin(Date.parse(X.exit_fix))?`${dayName(X.exit_fix,now)}, если цена останется ${kusd(X.price_usd,1)}`:"не раньше чем через два месяца при нынешней цене"):need>1?null:whenFix(fixOf(S).at,now);
   return{title:"BTC перестанет быть исторически дешёвым",text,when};
 }
 export function stepsOf(S,now,w=whyOf(S)){
-  const D=S.decision||{},target=D.target_pct,base=D.base_target_pct,b=arr(D.binding_overlays),s=S.regime?.strategic,R=isObj(D.regime_targets_pct)?D.regime_targets_pct:{},at=sharesAhead(S),meta=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},first=[],hint=[];
+  const D=S.decision||{},target=D.target_pct,base=D.base_target_pct,b=arr(D.binding_overlays),s=S.regime?.strategic,R=isObj(D.regime_targets_pct)?D.regime_targets_pct:{},at=sharesAhead(S),meta=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},first=[],soon=[],hint=[];
   if(!fin(target))return[];
   if(legacy(S))return[{dir:"",pct:null,title:"Снимок принят прежними правилами",text:"Условия смены появятся со следующим снимком.",when:null}];
   const F=factsOf(S),fl=floorOf(S),FX=fixOf(S),onFix=whenFix(FX.at,now),twice=FX.at?`не раньше ${dayTime(T(FX.at)+DAY,now)}: нужны два дня подряд`:"нужны два дня подряд",live=F.rec==="good"&&F.shock!=="fired",checks=F.parts;
@@ -306,11 +313,13 @@ export function stepsOf(S,now,w=whyOf(S)){
   if(integrityOf(S)?.pending)first.push({dir:"dn",pct:V3.ladder.emergency,title:"Цены на биржах разошлись",text:"Если это повторится на следующем снимке, включится аварийный режим.",when:"следующий снимок"});
   const recPx=rulePx(S,"recovery_anchor"),capPx=rulePx(S,"capitulation_floor"),twoOf=`нужно два из${NB}трёх, сейчас ${F.hits}`;
   // Пол, который держит долю: первым стоит его снятие.
-  if(b.includes("recovery_floor")&&fin(base)){const after=Math.max(base,F.cheap?CAP:0);
+  const cur=Object.fromEntries(w.rows.map(r=>[r.key,r.band])),own=!!liveIn(S)&&w.ok;
+  if(b.includes("recovery_floor")&&fin(base)){const after=own?sharesAhead(S,{live:false})(candOf(cur,{...F,rec:"calm"}),0).pct:Math.max(base,F.cheap?CAP:0);
     if(after<target)first.push({dir:"dn",pct:after,more:true,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
-  else if(b.includes("capitulation_floor")&&fin(base))first.push({dir:"dn",pct:base,...capExit(S,F,now)});
+  else if(b.includes("capitulation_floor")&&fin(base)){const after=capGone(S,F,w);if(fin(after)&&after<target)first.push({dir:"dn",pct:after,...capExit(S,F,now,after)})}
   let up=null,dn=null;
-  const step=fl.rung&&live&&fin(fl.next)&&fl.next>target?{dir:"up",pct:fl.next,title:"Признаки разворота продержатся ещё день",text:`${cap1(twoOf)}. Пол восстановления поднимется на ступень ${fl.rung+1} из${NB}${FL.length}.`,when:onFix,checks}:null;
+  // Если к этому дню режим сам даёт больше пола, строку называет режим.
+  const step=fl.rung&&live&&fin(fl.next)&&fl.next>target&&!(own&&at(F.cand,0).byRegime)?{dir:"up",pct:fl.next,title:"Признаки разворота продержатся ещё день",text:`${cap1(twoOf)}. Пол восстановления поднимется на ступень ${fl.rung+1} из${NB}${FL.length}.`,when:onFix,checks}:null;
   // Режим, чью ступень в его день обгонит пол, в список не идёт: доля тогда будет выше.
   const above=x=>!!x&&fin(x.pct)&&x.pct>target&&x.byRegime;
   // Повышение, ждущее второго дня; режим по свежим данным, которого решение ещё не видело.
@@ -327,12 +336,12 @@ export function stepsOf(S,now,w=whyOf(S)){
   }
   if(!up&&target<V3.ladder.unconfirmed_positive&&(F.val===null||F.val<=-1))hint.push({dir:"",pct:null,title:`Выше ${pc(V3.ladder.transition)} доля не поднимется`,text:F.val===null?"Нет данных об оценке BTC.":`BTC ${cheaper(F)}. Нужно меньше ${gatePct()}${NB}%.`,when:null});
   // Пол восстановления ещё не включён, а BTC для него достаточно дёшев.
-  const k=FL.findIndex(x=>x>target);
-  if(!fl.rung&&F.anchor&&F.shock!=="fired"&&k>=0)hint.push({dir:"up",pct:FL[k],title:live?`Признаки разворота продержатся ${days(k+1)}`:"Появятся два признака разворота из трёх",text:live?`Сейчас ${F.hits} из${NB}3 — достаточно.`:`Сейчас ${F.hits}. Доля растёт ступенями ${FL.join(`${NB}→${NB}`)}${NB}%, по одной в${NB}день.`,when:FX.at?`${k?"не раньше ":""}${dayTime(T(FX.at)+k*DAY,now)}`:null,checks});
+  const k=FL.findIndex(x=>x>target),rec=!fl.rung&&F.anchor&&F.shock!=="fired"&&k>=0?own?sharesAhead(S,{live:true})(candOf(cur,{...F,rec:"good"}),k):{pct:FL[k],byRegime:false}:null;
+  if(rec&&!(live&&rec.byRegime))(live?soon:hint).push({dir:"up",pct:rec.pct,title:live?`Признаки разворота продержатся ${days(k+1)}`:"Появятся два признака разворота из трёх",text:live?`Сейчас ${F.hits} из${NB}3 — достаточно.`:`Сейчас ${F.hits}. Доля растёт ступенями ${FL.join(`${NB}→${NB}`)}${NB}%, по одной в${NB}день.`,when:FX.at?`${k?"не раньше ":""}${dayTime(T(FX.at)+k*DAY,now)}`:null,checks});
   const below=!b.includes("capitulation_floor")&&target<CAP&&!F.cheap?closedBelowCap(S):null;
   if(below)hint.push({dir:"up",pct:CAP,title:"BTC стал исторически дёшев",text:`${cap1(below.day)} закрытие ${kusd(below.close,1)}, порог ${kusd(below.px,1)}. Осталось подтверждение Coin${NB}Metrics.`,when:onFix});
   else if(!b.includes("capitulation_floor")&&target<CAP&&fin(F.p)&&F.p<VAL.recovery_anchor_below_percentile)hint.push(F.cheap?{dir:"up",pct:CAP,title:"BTC стал исторически дёшев",text:`${cap1(cheaper(F))}.`,when:onFix}:{dir:"up",pct:CAP,title:"BTC станет исторически дешёвым",text:`${capPx?`Закрытие ниже ${kusd(capPx,1)}.`:`Нужно попасть в${NB}${VAL.cheap_max_percentile}${NB}% самых дешёвых дней${F.two?" в обоих окнах":""}.`} Сейчас ${cheaper(F)}.`,when:null});
-  const out=[...first,...(step?[step]:[]),...(up?[up]:[]),...hint,...(dn?[dn]:[])];
+  const out=[...first,...(step?[step]:[]),...soon,...(up?[up]:[]),...hint,...(dn?[dn]:[])];
   return out.length?out:[{dir:"dn",pct:V3.ladder.emergency,title:"Сбой на рынке",text:"Стейблкоин теряет привязку — сразу. Цены бирж расходятся — на втором снимке подряд.",when:null}];
 }
 

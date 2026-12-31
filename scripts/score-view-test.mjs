@@ -106,6 +106,39 @@ const randomState=(R,extra={})=>{
   eq(note({live:{etf:0},st:{s:"defensive"}}),null);eq(note({live:{etf:-.5,miners:0,activity:0},st:{s:"defensive"}}),"По свежим данным режим — «ухудшается», это 20 %. Вступит после двух дней подряд.");
   assert.ok(n>300&&floors>60,`строк сверено ${n}, при действующих полах ${floors}`);
 }
+/*
+ * СТРОКИ О ПОЛАХ ПРОТИВ ДВИЖКА: что будет с долей в день, когда пол капитуляции снимется, признаки разворота пропадут или продержатся. Строка есть
+ * тогда и только тогда, когда доля в этот день действительно упадёт (вырастет), и называет ту же долю.
+ */
+{
+  const R=random(31),n={exit:0,noExit:0,odd:0,lost:0,oddLost:0,hold:0,far:0,second:0,worse:0,better:0};
+  for(let k=0;k<4000;k++){
+    let{o,S,st,close,d,w,f}=randomState(R);const c=S.live_inputs.candidate;
+    // Каждый третий раз день улучшения уже засчитан — тому режиму, который и сейчас следует из данных.
+    if(k%3===0&&REG.indexOf(c)>REG.indexOf(st.s)){st={...st,p:c,n:1};S=snap({...o,st})}
+    const now=readAt(f,close,d,w),W=V.whyOf(S);if(!W.ok)continue;const t=S.decision.target_pct,base=S.decision.base_target_pct,b=S.decision.binding_overlays,rows=V.stepsOf(S,NOW,W),row=x=>rows.find(r=>plain(r.title).startsWith(x)),why=JSON.stringify([st,now.f,close,t]);
+    if(b.includes("capitulation_floor")){
+      // Дорожает до выхода из «дёшево»: оценка больше не даёт балла циклу, признаки разворота прежние.
+      const left=3-st.cx-1,want=future(st,{...now.f,valuation:0},{...now.v,score:0,cheap:false,anchor:now.v.anchor})[left],r=row("BTC перестанет");
+      if(want<t){n.exit++;if(want!==base)n.odd++;eq(r?.pct,want,"снятие пола капитуляции: "+why)}else{n.noExit++;eq(r,undefined,"доля не упадёт — строки нет: "+why)}
+    }
+    if(b.includes("recovery_floor")){const want=future(st,now.f,{...now.v,anchor:false})[0],r=row("Признаки разворота пропадут");if(want<t){n.lost++;if(want!==base)n.oddLost++;eq([r?.pct,r?.more],[want,true],"признаки пропали: "+why)}else eq(r,undefined,why)}
+    // Режим по свежим данным: подтверждение и ухудшение — на ближайшем решении, новое улучшение — на втором.
+    {const want=future(st,now.f,now.v);for(const a of rows.filter(r=>r.title.startsWith("Режим ")&&!r.weak)){const day=/подтвердится/.test(a.title)||a.dir==="dn"?0:1;eq(a.pct,want[day],`${plain(a.title)}: ${why}`);n[/подтвердится/.test(a.title)?"second":a.dir==="dn"?"worse":"better"]++}}
+    if(now.v.anchor&&!st.fl||st.fl){const r=row("Признаки разворота продержатся");if(r){const day=/ещё день/.test(r.title)?0:Number(/продержатся (\d+)/.exec(plain(r.title))[1])-1,want=future(st,now.f,now.v);eq(r.pct,want[day],"признаки держатся: "+why);n.hold++;if(day)n.far++;assert.ok(rows.indexOf(r)<=rows.findIndex(q=>q.dir==="up"&&q!==r)||rows.findIndex(q=>q.dir==="up"&&q!==r)<0,"ближайшее — раньше дальнего")}}
+  }
+  assert.ok(n.exit>80&&n.noExit>20&&n.odd>20&&n.lost>80&&n.oddLost>20&&n.hold>40&&n.far>3&&n.second>40&&n.worse>40&&n.better>40,JSON.stringify(n));
+}
+// Пример проверяющего: пол капитуляции стоит, признаки разворота есть — доля не упадёт до 5 %, и строки об этом нет.
+{
+  const base={liquidity:.5,conditions:-.5,stress:0,stablecoins:-1.5,institutional:-1,network:0,activity:-.5,miners:-1.5,exchange_supply:0},rows=(o,x={})=>V.stepsOf({...snap({close:44000,d:68100,w:70000,...o,live:{...base,...o.live}}),...x},NOW).map(r=>[r.dir,r.pct,plain(r.title)]);
+  assert.ok(!rows({live:{etf:0},st:{s:"defensive",cf:1}}).some(r=>r[2].startsWith("BTC перестанет")));assert.deepEqual(rows({live:{etf:-.5},st:{s:"defensive",cf:1}})[0],["dn",5,"BTC перестанет быть исторически дешёвым"]);
+  // Завтра режим сам даёт больше пола: строка — о режиме, «ещё день» с долей пола рядом не стоит. Завтра режим даёт 45, послезавтра его обгонит пол — строка о завтра есть.
+  const good={live:{liquidity:1,conditions:1,stress:1,etf:1,stablecoins:1,institutional:1,activity:0,miners:0},close:50000},up=x=>rows({...good,...x}).filter(r=>r[0]==="up").map(r=>r.slice(1));assert.deepEqual(up({st:{s:"transition",p:"constructive",n:1,fl:1}})[0],[100,"Режим «конструктивный» подтвердится второй день подряд"]);assert.ok(!up({st:{s:"transition",p:"constructive",n:1,fl:1}}).some(r=>r[1].includes("ещё день")));
+  assert.ok(up({live:{etf:0},st:{s:"defensive",p:"transition",n:1}}).some(r=>r[0]===45&&r[1]==="Режим «переходный» подтвердится второй день подряд"));
+  // Срок строки берётся из пути сборщика, только если он ведёт к той же доле.
+  const at=k=>new Date(Date.parse("2027-01-11T06:00:00Z")+k*DAY).toISOString(),S=o=>({...snap({close:44000,d:68100,w:70000,live:{...base,etf:-.5},st:{s:"defensive",cf:1}}),target_path:{price_usd:44000,from_pct:40,until:at(60),near:[],steps:[{at:at(9),target_pct:o,base_target_pct:o,strategic:"defensive",overlays:[]}]}}),when=o=>V.stepsOf(S(o),NOW)[0].when;eq([plain(when(5)),when(45)],["20 января, если цена и данные не изменятся",null]);
+}
 // Слова переключателей: срок и причина — те же случаи, что у проверяющих выпуска.
 {
   const base={liquidity:.5,conditions:-.5,stress:0,etf:0,stablecoins:-1.5,institutional:-1,network:0,activity:-.5,miners:-1,exchange_supply:0},card=(o,ch={})=>{const S=snap({rows:days(40,0),d:68100,w:70000,...o,live:{...base,...o.live}}),C=Q.ifCard(S,{...Q.whatIfNow(S),...ch},NOW);return[plain(C.title),C.pct,plain(C.text)]},Y=n=>({st:[{s:"defensive"},{s:"defensive",p:"transition",n:1,fl:1},{s:"transition",fl:2},{s:"transition",fl:3}][n]});
