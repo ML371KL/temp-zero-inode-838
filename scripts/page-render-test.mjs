@@ -33,7 +33,7 @@ const errors=[];console.error=(...a)=>errors.push(a.map(String).join(" "));
 {
   const P=await open(make({monitoring:log([20,6.2,45,5])}));assert.match(P.t("strategy"),/^Доля биткоина от вашего лимита 5 % Держать, ничего делать не нужно/);assert.equal(P.$("strategy").className,"card");assert.match(P.t("score"),/^Балл рынка −28 Рынок слабый, но давление спадает/);assert.equal(plain(document.title),"5 % — Держать. Bitcoin");
   assert.match(P.t("go"),/18 раз из 25 с 2018 года балл снова пошёл вниз, 7 раз поднялся выше нуля/);assert.match(P.$("go").innerHTML,/flex:18"><\/i><i style="flex:7"/);assert.match(P.t("go"),/За месяц \+22 лучше, было −50/);
-  assert.match(plain(P.$("cap2").textContent),/доля может подняться до 20 %.*поднимет её до 40 %/);assert.match(P.$("leg").innerHTML,/ln-w"[^>]*\/><\/svg>средняя за 200.недель/);assert.match(P.$("leg").innerHTML,/ln-d"[^>]*\/><\/svg>средняя за 200.дней/);
+  assert.match(plain(P.$("cap2").textContent),/доля может подняться до 20 %.*поднимет её до 40 %/);assert.match(P.$("leg").innerHTML,/ln-p"[^>]*\/><\/svg>цена</);assert.match(P.$("leg").innerHTML,/ln-w"[^>]*\/><\/svg>средняя за 200.недель/);assert.match(P.$("leg").innerHTML,/ln-d"[^>]*\/><\/svg>средняя за 200.дней/);
   assert.equal(P.$("range").hidden,true,"без архива длинных периодов нет");assert.match(P.t("simCard"),/^Доля сейчас 5 %/);assert.match(P.t("change"),/Остальное остаётся как сейчас/);
   // переключатели: доля, фокус, новый снимок не сбрасывает выбор, возврат
   P.click({if:"cycle",to:"neutral"});assert.match(P.t("simCard"),/^Доля станет 20 % Вниз тянет только спрос\. Нужны два таких дня подряд\.$/);assert.equal(P.$("simBack").style.visibility,"visible");assert.ok(P.focused().includes("cycle"));

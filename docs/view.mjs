@@ -315,7 +315,7 @@ export function stepsOf(S,now,w=whyOf(S)){
   // Пол, который держит долю: первым стоит его снятие.
   const cur=Object.fromEntries(w.rows.map(r=>[r.key,r.band])),own=!!liveIn(S)&&w.ok;
   if(b.includes("recovery_floor")&&fin(base)){const after=own?sharesAhead(S,{live:false})(candOf(cur,{...F,rec:"calm"}),0).pct:Math.max(base,F.cheap?CAP:0);
-    if(after<target)first.push({dir:"dn",pct:after,more:true,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
+    if(after<target)first.push({dir:"dn",pct:after,more:after>V3.ladder.defensive,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
   else if(b.includes("capitulation_floor")&&fin(base)){const after=capGone(S,F,w);if(fin(after)&&after<target)first.push({dir:"dn",pct:after,...capExit(S,F,now,after)})}
   let up=null,dn=null;
   // Если к этому дню режим сам даёт больше пола, строку называет режим.
@@ -332,7 +332,7 @@ export function stepsOf(S,now,w=whyOf(S)){
     if(!dn&&r.down)dn={dir:"dn",pct:r.down.pct,...routeText(r.down),when:onFix};
   }else{const O=POLICY_V1.strategic_order,i=O.indexOf(s),shut=x=>lofty(x)&&(!fin(F.p)||F.p>=gatePct());
     if(!up)for(let k=i+1;i>=0&&k<O.length;k++)if(!shut(O[k])&&fin(R[O[k]])&&R[O[k]]>target){up={dir:"up",pct:R[O[k]],title:`Режим станет ${reg(O[k])}`,text:"",when:twice};break}
-    if(!dn)for(let k=i-1;k>0;k--)if(fin(R[O[k]])&&R[O[k]]<target){dn={dir:"dn",pct:R[O[k]],more:true,title:"Режим ухудшится",text:"",when:onFix};break}
+    if(!dn)for(let k=i-1;k>0;k--)if(fin(R[O[k]])&&R[O[k]]<target){dn={dir:"dn",pct:R[O[k]],more:R[O[k]]>V3.ladder.defensive,title:"Режим ухудшится",text:"",when:onFix};break}
   }
   if(!up&&target<V3.ladder.unconfirmed_positive&&(F.val===null||F.val<=-1))hint.push({dir:"",pct:null,title:`Выше ${pc(V3.ladder.transition)} доля не поднимется`,text:F.val===null?"Нет данных об оценке BTC.":`BTC ${cheaper(F)}. Нужно меньше ${gatePct()}${NB}%.`,when:null});
   // Пол восстановления ещё не включён, а BTC для него достаточно дёшев.
