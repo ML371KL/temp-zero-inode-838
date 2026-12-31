@@ -29,7 +29,8 @@ export function scoreDaysOkV1(x){
  * никто не читал. Запись дня не переписывается — это то, на чём правило решало.
  */
 export function scoreDaysV1({previous=null,seed=null,live=null,metrics=[],ruleFacts=null,price=null,now}={}){
-  const ok=[previous,seed].filter(scoreDaysOkV1).map(x=>({from:x.from,price:[...x.price],fam:Object.fromEntries(NAMES.map(k=>[k,x.fam[k]])),facts:x.facts.slice(-FACT_DAYS)})),fams=live?.families;
+  // Ряд из будущего (сбитые часы, чужой файл) негоден: иначе новые сутки не дописывались бы до его последней даты.
+  const ok=[previous,seed].filter(x=>scoreDaysOkV1(x)&&num(x.from)+x.price.length-1<=dayOf(now)).map(x=>({from:x.from,price:[...x.price],fam:Object.fromEntries(NAMES.map(k=>[k,x.fam[k]])),facts:x.facts.slice(-FACT_DAYS)})),fams=live?.families;
   let S=ok[0]??null;const today=dayOf(now),due=new Date(now).getUTCHours()>=POLICY_V3_CANDIDATE.daily_fix.hour_utc,ready=due&&fams&&fin(price)&&price>0;
   if(!S){if(!ready)return null;S={from:key(today),price:[],fam:Object.fromEntries(NAMES.map(k=>[k,""])),facts:[]}}
   let last=num(S.from)+S.price.length-1;

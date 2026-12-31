@@ -34,6 +34,10 @@ for(const o of [{live:null},{price:null},{live:{}}])eq(call("2027-01-06T07:00:00
 // Битый прошлый ряд — затравка; она же — при первом такте выпуска. Чужая затравка — новый ряд.
 for(const bad of [{},{...a,price:[1,2]},{...a,fam:{...a.fam,etf:"z"}},{...a,from:"вчера"},{...a,facts:[[1]]},{...a,facts:"x"},"x"]){eq(scoreDaysOkV1(bad),false);eq(call("2027-01-06T07:00:00Z",{previous:bad,seed:a}).price,[51235,51235])}
 eq(call("2027-01-06T07:00:00Z",{previous:{},seed:{}}).price,[51235]);
+// Накопленный ряд главнее затравки: иначе всё, что после неё, терялось бы каждый такт. Ряд из будущего негоден.
+{const mine={...a,price:a.price.map(()=>777)};eq(call("2027-01-06T07:00:00Z",{previous:mine,seed:a}).price,[777,51235]);eq(call("2027-01-06T07:00:00Z",{previous:{...mine,from:"2027-03-01"},seed:a}).price,[51235,51235])}
+// Предел поля держит самый тяжёлый ряд: 400 суток, шестизначные цены, длинные измерения.
+{const n=SCORE_DAYS_MAX,big={from:"2026-01-01",price:Array(n).fill(123456),fam:Object.fromEntries(SCORE_NAMES.map(k=>[k,"a".repeat(n)])),facts:Array(33).fill([[-10.5],[-120,-10.5],[-120],[-120000],[-10.5],[-10.5],[-10.5,-10.5],[-10.5],[-10.5,-10.5],[-100.5],[-100.5]])};eq(optionalFieldProblemsV1("score_days",big),[])}
 // Предел длины и строк facts, разрыв длиннее предела, вес поля на пределе.
 {
   let s=a;const day=i=>new Date(T("2027-01-05T06:30:00Z")+i*DAY).toISOString();for(let i=1;i<=SCORE_DAYS_MAX+20;i++)s=call(day(i),{previous:s,price:123456});
@@ -45,6 +49,7 @@ eq(call("2027-01-06T07:00:00Z",{previous:{},seed:{}}).price,[51235]);
 {
   const t0=T("2026-01-01T00:00:00Z"),px=Array.from({length:260},(_,i)=>({t:t0+i*DAY,v:1000+i})),end=t0+259*DAY,days={from:new Date(end-DAY).toISOString().slice(0,10),price:[1,1,1]},L=priceLinesV1({days,priceDaily:[...px,{t:end+DAY,v:9e6}],mvrv:px.slice(0,-1).map(p=>({t:p.t,v:2})),now:end+DAY+7*36e5});
   const mean=i=>Math.round(px.slice(i-199,i+1).reduce((s,p)=>s+p.v,0)/200);eq(L,{from:days.from,ma_200w:[null,null,null],ma_200d:[mean(257),mean(258),mean(259)],cost:[Math.round(1257/2),Math.round(1258/2),Math.round(1258/2)]});
+  eq(priceLinesV1({days,priceDaily:px,mvrv:px.slice(0,-4).map(p=>({t:p.t,v:2})),now:end+DAY+7*36e5}).cost,[Math.round(1255/2),Math.round(1255/2),null],"MVRV старше трёх суток не годится");
   eq([priceLinesV1({days:null}),priceLinesV1({days,priceDaily:px.slice(0,50),now:end})],[null,null]);for(const x of [{},{from:"x"},{...L,cost:[1]},{...L,cost:[0,1,1]},[]])assert.ok(optionalFieldProblemsV1("price_lines",x).length>0);assert.ok(optionalFieldProblemsV1("score_days",{...a,price:[]}).length>0);
 }
 // Затравка и архив: целые, без пропусков, встык.

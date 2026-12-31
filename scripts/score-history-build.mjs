@@ -34,12 +34,13 @@ const next=[0,0,0,0];for(let k=0;k+1<E.length;k++)if(E[k][0]===0)next[E[k+1][0]]
 const H=90,rise=sel=>{const x=[];for(let i=30;i+H<n;i++)if(sel(i))x.push(line[i+H].p>line[i].p);return{days:x.length,up:Math.round(100*x.filter(Boolean).length/x.length)}};
 const runs=sel=>{let k=0,last=-1e9;for(let i=30;i+H<n;i++)if(sel(i)){if(i-last>H)k++;last=i}return k};
 const LV=[[20,null],[0,20],[-20,0],[-30,-20],[null,-30]],levels=LV.map(([lo,hi])=>{const sel=i=>(lo===null||line[i].s>lo)&&(hi===null||line[i].s<=hi);return{above:lo,upto:hi,...rise(sel),episodes:runs(sel)}});
-const ref={computed_at:key(line.at(-1).d),since:key(START),horizon_days:H,improving:{total:next.reduce((a,x)=>a+x,0),fell:next[3],crossed:next[1]+next[2],smooth_days:7,lag_days:LAG,hold_days:7,up_pct:rise(i=>q[i]===0).up},levels,all:rise(()=>true).up};
+const ref={computed_at:key(line.at(-1).d),since:key(START),horizon_days:H,improving:{total:next.reduce((a,x)=>a+x,0),fell:next[3],crossed:next[1]+next[2],smooth_days:7,lag_days:LAG,hold_days:7,up_pct:rise(i=>q[i]===0).up},levels,levels_from:key(line[30].d),levels_to:key(line[n-1-H].d),all:rise(()=>true).up};
 const mod=`/*
  * ЧТО БЫВАЛО ДАЛЬШЕ — неизменяемая справка по баллу рынка: решение её не читает, страница показывает как есть. Собрана
  * scripts/score-history-build.mjs, правила — ревизия 4. На истории, по которой правила и калибровались; отдельных эпизодов мало.
  * improving — балл ниже нуля, но лучше, чем 28 дней назад (среднее за неделю): fell — снова пошёл вниз, crossed — поднялся выше нуля.
- * levels — в каком проценте дней цена через 90 дней была выше; above < балл ≤ upto.
+ * levels — в каком проценте дней с levels_from по levels_to цена через 90 дней была выше; above < балл ≤ upto. Архив — по правилам ревизии 4, кроме
+ * сети и оценки: их баллы посчитаны прежней формулой, общий балл от этого сдвигается не больше чем на 6 пунктов.
  */
 export const SCORE_REFERENCE_V1=Object.freeze(${JSON.stringify(ref,null,1).replace(/"(\w+)":/g,"$1:")});
 `;

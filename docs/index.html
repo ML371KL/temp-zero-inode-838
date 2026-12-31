@@ -72,12 +72,12 @@ window.__first=fetch("./snapshot.json?ts="+Date.now(),{cache:"no-store"});window
   <div class="go" id="go" hidden></div>
 </div>
 <section class="wrap" id="plot-sec" hidden>
-  <div class="bar"><p id="cap"></p><div class="seg" id="range" role="group" aria-label="Период графика"><button type="button" data-range="days">С июля</button><button type="button" data-range="four">4 года</button><button type="button" data-range="all">С 2018</button></div></div>
-  <div class="plot" id="plot"><div id="gScore"></div><p class="cap2" id="cap2"></p><div id="gMoney"></div><div class="leg" id="leg" aria-hidden="true"></div></div>
+  <div class="bar"><p id="cap" role="status"></p><div class="seg" id="range" role="group" aria-label="Период графика"><button type="button" data-range="days">С июля</button><button type="button" data-range="four">4 года</button><button type="button" data-range="all">С 2018</button></div></div>
+  <div class="plot" id="plot" tabindex="0" role="group" aria-label="График балла и цены. Стрелки влево и вправо выбирают день"><div id="gScore"></div><p class="cap2" id="cap2"></p><div id="gMoney"></div><div class="leg" id="leg" aria-hidden="true"></div></div>
 </section>
 <main>
 <section class="wrap sec" id="why"></section>
-<section class="wrap sec" id="market-sec"><h2 id="rowsTitle">Показатели</h2><p class="lead">Пустая точка — где показатель был месяц назад, сплошная — где он сейчас. Бордовый — показатель против роста, синий — за рост, чёрный — нейтральный. Нажмите на строку, чтобы открыть большой график.</p><div id="blocks"></div></section>
+<section class="wrap sec" id="market-sec"><h2 id="rowsTitle">Показатели</h2><p class="lead">Пустая точка — где показатель был месяц назад, сплошная — где он сейчас. Бордовый — показатель против роста, синий — за рост, без цвета — нейтральный. Нажмите на строку, чтобы открыть большой график.</p><div id="blocks"></div></section>
 <section class="wrap sec" id="price-sec"><h2>Что это значит для цены</h2><div class="two"><div id="levels90"></div><div id="dist"></div></div><div id="odds"></div></section>
 <section class="wrap sec" id="change"></section>
 <section class="wrap sec" id="signals"></section>

@@ -11,7 +11,7 @@ import { mountAi } from "./ai.mjs";
 
 const {NB,num,sgn,pc,spc,usd,kusd,fin,sc,dayMon,dayWord,hm,ago,plural}=V,{esc,detail,returns,shareStrip}=C;
 const $=id=>document.getElementById(id),PHONE=()=>innerWidth<=760,clock=()=>Date.now()-(window.__shift||0),wide=el=>Math.max(60,Math.round(el.getBoundingClientRect().width));
-let SNAP=null,NET={snap:null,etag:null,okAt:0,err:null},LOG_N=6,BUSY=false,TRIED=0,PAUSE=null,X=null,ARCHIVE=null,AT=null,PLOT=null,IFS=null,EXP=0;
+let HELD=null,SNAP=null,NET={snap:null,etag:null,okAt:0,err:null},LOG_N=6,BUSY=false,TRIED=0,PAUSE=null,X=null,ARCHIVE=null,AT=null,PLOT=null,IFS=null,EXP=0;
 const OPEN=new Set();
 // Отказ одного блока не роняет страницу: доля от сервера обязана остаться.
 const safe=(f,d=null)=>{try{return f()}catch(e){console.error(e);return d}};
@@ -47,40 +47,37 @@ async function refresh(){
   const first=window.__first;window.__first=null;
   try{NET=await V.pullSnapshot(NET,(u,o)=>first||fetch(u,o),clock)}finally{BUSY=false}
   if(NET.snap){SNAP=NET.snap;render(NET.changed)}
-  else{$("strategy").className="card off";$("strategy").innerHTML=`<div class="hd1"><span>Доля биткоина</span></div><b>—</b><p>Снимок недоступен</p><p>${esc(NET.err||"")}. Повторю через пять минут.</p>`;$("score").innerHTML='<span class="lbl">Балл рынка</span><b class="num off">—</b><h1>Данных пока нет</h1>';$("updated").textContent="нет связи"}
+  else{document.body.classList.add("empty");$("strategy").className="card off";$("strategy").innerHTML=`<div class="hd1"><span>Доля биткоина</span></div><b>—</b><p>Снимок недоступен</p><p>${esc(NET.err||"")}. Повторю через пять минут.</p>`;$("score").innerHTML='<span class="lbl">Балл рынка</span><b class="num off">—</b><h1>Данных пока нет</h1>';$("updated").textContent="нет связи"}
 }
 // Архив до 19.07.2026 неизменяем и нужен только длинным периодам: загружается один раз, без него остаётся график по дням.
 async function archive(){try{const r=await fetch(window.__archive||"./market-archive-v1.json"),a=r.ok?await r.json():null;if(Q.archiveOk(a)){ARCHIVE=a;if(SNAP)safe(renderPlot)}}catch(e){console.error(e)}}
 function render(full=true){
-  const now=clock(),S=SNAP;document.body.classList.remove("loading");
+  const now=clock(),S=SNAP;document.body.classList.remove("loading","empty");
   $("uiVersion").textContent=`версия ${SNAP.version||"?"}`;
   const F=safe(()=>V.failureOf(S));$("override").hidden=!S.override;$("override").innerHTML=S.override?`<div class="wrap"><b>${esc(F?.title||"Сбой на рынке")}</b>${F?`: ${esc(F.cause)}`:""}</div>`:"";
   $("demoBanner").hidden=!S.mock&&!window.__demo;$("demoBanner").innerHTML=`<div class="wrap">${esc(window.__demo||"Пробный снимок: числа ненастоящие.")}</div>`;
   const pause=PAUSE=renderStrategy(now),stale=!!pause?.stale;
   document.body.classList.toggle("paused",!!pause);document.body.classList.toggle("aged",stale);
   const D=safe(()=>V.dataOf(S,now));$("updated").innerHTML=`${stale||S.override||NET.err?'<i class="led bad"></i>':""}${esc(ago(S.generated_at,now))}${NET.err?", нет связи":D?.word&&innerWidth>1020?`, ${esc(D.word)}`:""}`;
-  if(!full)return;
-  X=safe(()=>Q.scoreOf(S));IFS=null;
+  // Доля ушла на паузу или вернулась, пока вкладка была открыта: всё, что о ней говорит, перерисовывается вместе с карточкой.
+  const held=!!pause;if(!full&&held===HELD)return;HELD=held;
+  X=safe(()=>Q.scoreOf(S));if(pause)IFS=null;
   for(const f of [renderPrice,renderScore,()=>renderHint(pause),renderGo,renderPlot,()=>renderWhy(now,pause),renderBlocks,renderMeaning,()=>renderChange(now,pause),renderSignals,renderMonitoring,()=>renderLog(now),()=>renderAhead(now),()=>renderSources(now)])safe(f);
   const tact=V.tactOf(S);$("foot").textContent=`Снимок обновляется${tact?` каждые ${tact} ${plural(tact,"минуту","минуты","минут")}`:""}, время — ${V.tzLabel()}`;
 }
 function renderPrice(){$("price").textContent=fin(SNAP.price)?usd(SNAP.price):"";$("moves").textContent=V.movesOf(SNAP).slice(0,1).map(m=>spc(m.pct,1)+" "+m.label).join("")}
 /* РЕШЕНИЕ — карточка. Браузер показывает готовое решение сервера. Когда нужно продавать, карточка меняет цвет. */
 function renderStrategy(now){
-  const D=SNAP.decision||{},el=$("strategy"),staleLimit=MODEL_POLICY_V1.forward_monitoring.operational_pause.snapshot_stale_hours,eye='<div class="hd1"><span>Доля биткоина от вашего лимита</span></div>';
+  const el=$("strategy"),staleLimit=MODEL_POLICY_V1.forward_monitoring.operational_pause.snapshot_stale_hours,eye='<div class="hd1"><span>Доля биткоина от вашего лимита</span></div>';
   const gate=evaluateActionGateV1({generatedAt:SNAP.generated_at,now,staleLimitHours:staleLimit,decision:SNAP.decision,operationalStatus:SNAP.monitoring?.health?.operational_status});
   if(!gate.actionable){const p=safe(()=>V.pauseOf(SNAP,gate,NET,now,staleLimit))||{title:"Доля скрыта",text:""};
     el.className="card off";el.innerHTML=`${eye}<b>—</b><p>${esc(p.title)}</p><p>${esc(p.text)}</p>${p.tab?'<button class="btn" data-act="reload" type="button">Перечитать</button>':""}`;
     $("plan").hidden=true;document.title="Доля скрыта — Bitcoin";return p}
-  const target=Number.isFinite(D.target_pct)?D.target_pct:null,A=safe(()=>V.actionOf(SNAP,now))||{kind:"hold",title:"Держать",text:"",note:null},FX=V.fixOf(SNAP),idle=A.text==="Ничего делать не нужно";
-  // Метка — что делать сегодня: у докупки это её очередная часть.
-  const part=A.plan?.parts.findIndex(p=>p.state==="now"),soon=A.plan?.parts.find(p=>p.state==="next");
-  const tag={buy:part>=0?`Сейчас — ${part+1}-я часть`:soon?`Начать ${V.dayTime(soon.at,now)}`:"Нужно докупить",cut:"Нужно продать",exit:target===0&&!idle?"Нужно выйти":null,wait:"Подождать"}[A.kind];
-  const lead=(D.binding_overlays||[]).length||SNAP.regime?.strategic==="emergency"?safe(()=>V.leadOf(SNAP,now),""):"",note=[A.note,FX.at&&SNAP.regime?.strategic!=="emergency"?`следующее решение ${V.dayTime(FX.at,now)}`:null].filter(Boolean).join(", ");
-  el.className=`card${tag&&["cut","exit"].includes(A.kind)?` act-${A.kind}`:""}`;
-  el.innerHTML=`${eye}<b>${target===null?"—":pc(target)}</b>${tag?`<em class="tag">${esc(tag)}</em>`:""}<p>${esc(idle?A.title+", "+low1(A.text):A.title)}</p>${!idle&&A.text?`<p>${esc(A.text)}</p>`:""}${lead?`<p>${esc(lead)}</p>`:""}<span class="sm">${esc(up1(note))}</span>`;
+  const A=Q.cardOf(SNAP,now);
+  el.className=`card${A.tone?` act-${A.tone}`:""}`;
+  el.innerHTML=`${eye}<b>${A.pct===null?"—":pc(A.pct)}</b>${A.tag?`<em class="tag">${esc(A.tag)}</em>`:""}${A.lines.map(x=>`<p>${esc(x)}</p>`).join("")}${A.next?`<p class="nx">${esc(A.next)}</p>`:""}<span class="sm">${esc(A.note)}</span>`;
   $("plan").hidden=!A.plan;$("plan").innerHTML=A.plan?A.plan.parts.map((p,i)=>`<li class="${p.state==="next"?"next1":p.state}"><b>${i+1}-я часть, ${sgn(A.plan.each,A.plan.each%1?1:0)}${NB}%</b>${p.state==="now"?"можно сейчас":p.state==="done"?"срок прошёл":esc(V.dayTime(p.at,now))}</li>`).join(""):"";
-  document.title=`${pc(target)} — ${A.title}. Bitcoin`;
+  document.title=`${pc(A.pct)} — ${A.title}. Bitcoin`;
   return null}
 /* БАЛЛ РЫНКА и куда он идёт */
 function renderScore(){
@@ -93,7 +90,7 @@ function renderHint(pause){
 }
 function renderGo(){
   const G=Q.goOf(X),el=$("go");el.hidden=!G||!G.terms.length;if(el.hidden)return;const P=G.past,tone=C.toneOf(X.now.s);
-  el.innerHTML=G.terms.map(q=>`<div><span>${esc(q.title)}</span><div class="q"><b>${sgn(q.d)}</b><span data-mini="${q.k}"></span></div><span>${esc(q.word)}, было ${num(q.was)}</span></div>`).join("")+(P?`<div><span>Чем такое улучшение кончалось раньше</span><div class="split"><i style="flex:${P.fell}"></i><i style="flex:${P.crossed}"></i></div><span><b>${P.fell} раз из ${P.total}</b> балл снова пошёл вниз, ${P.crossed} ${plural(P.crossed,"раз","раза","раз")} поднялся выше нуля</span></div>`:"");
+  el.innerHTML=G.terms.map(q=>`<div><span>${esc(q.title)}</span><div class="q"><b>${sgn(q.d)}</b><span data-mini="${q.k}"></span></div><span>${esc(q.word)}, было ${num(q.was)}</span></div>`).join("")+(P?`<div><span>Чем такое улучшение кончалось раньше</span><div class="split"><i style="flex:${P.fell}"></i><i style="flex:${P.crossed}"></i></div><span><b>${P.fell} раз из ${P.total}</b> с ${P.since} года балл снова пошёл вниз, ${P.crossed} ${plural(P.crossed,"раз","раза","раз")} поднялся выше нуля</span></div>`:"");
   for(const e of el.querySelectorAll("[data-mini]"))e.innerHTML=C.mini(G.terms.find(q=>q.k===+e.dataset.mini).line,tone,{w:wide(e)});
 }
 /* ГЛАВНЫЙ ГРАФИК: балл и цена на одной оси; числа справа показывают выбранный день */
@@ -105,16 +102,18 @@ function renderPlot(){
   const N=Q.linesOf(SNAP,!PAUSE).names,key=[["price","цена"],["ln-w",N.w],["ln-d",N.d],["ln-c",N.c],["ln-m",N.m]];$("leg").innerHTML=key.map(([c,n])=>`<span><svg viewBox="0 0 22 8"><path class="${c}" d="M1 4H21"/></svg>${esc(n)}</span>`).join("");
 }
 function drawPlot(){
-  const M=PLOT;if(!M)return;const L=Q.linesOf(SNAP,!PAUSE),G=C.plot(M,{w:wide($("plot")),phone:PHONE(),at:AT,names:L.names,mark:L.mark,price:SNAP.price}),q=AT===null||AT>=M.pts.length-1?null:M.pts[AT],share=q&&q.t>=M.first?Q.shareOn(SNAP,q.t+12*6e4):null;
+  const M=PLOT;if(!M)return;const L=Q.linesOf(SNAP,!PAUSE),G=C.plot(M,{w:wide($("plot")),phone:PHONE(),at:AT,names:L.names,mark:L.mark,price:SNAP.price}),q=AT===null||AT>=M.pts.length-1?null:M.pts[AT],share=q&&q.t>=M.first?Q.shareOn(SNAP,q.t):null;
   $("gScore").innerHTML=G.score;$("gMoney").innerHTML=G.money;const d=q&&new Date(q.t);
-  $("cap").innerHTML=q?`<b>${M.weekly?`${esc(Q.axisMonth(q.t))}${NB}${d.getUTCFullYear()}`:esc(V.dateWord(d.toISOString().slice(0,10)))}</b>${share===null||PAUSE?"":`, доля по правилам была <b>${pc(share)}</b>`}`:M.weekly?`Балл по неделям. До ${esc(V.dateWord(new Date(M.first).toISOString().slice(0,10)))} 2026${NB}года — расчёт по архиву нынешними правилами`:"Балл по дням. Ниже нуля условия против роста, выше — за рост";
+  $("cap").innerHTML=q?`<b>${esc(V.dateWord(d.toISOString().slice(0,10)))}${M.weekly?` ${d.getUTCFullYear()}`:""}</b>${share===null||PAUSE?"":`, доля по правилам была <b>${pc(share)}</b>`}`:M.weekly?`Балл по неделям. До ${esc(V.dateWord(new Date(M.first).toISOString().slice(0,10)))} ${new Date(M.first).getUTCFullYear()}${NB}года восстановлен по архиву`:"Балл по дням. Ниже нуля условия против роста, выше — за рост";
 }
-{const el=$("plot"),go=e=>{if(!PLOT)return;const i=C.pick(PLOT,wide(el),PHONE(),e.clientX-el.getBoundingClientRect().left);if(i!==AT){AT=i;safe(drawPlot)}},off=()=>{if(AT!==null){AT=null;safe(drawPlot)}};
-  el.addEventListener("pointermove",go);el.addEventListener("pointerdown",go);el.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch")off()});addEventListener("pointerdown",e=>{if(!el.contains(e.target))off()})}
+// Выбор дня: указателем, касанием и стрелками. После выбора графики перерисованы, поэтому «мимо» проверяется по пути события, а не по дереву.
+{const el=$("plot"),set=i=>{if(i!==AT){AT=i;safe(drawPlot)}},go=e=>{if(PLOT)set(C.pick(PLOT,wide(el),PHONE(),e.clientX-el.getBoundingClientRect().left))};
+  el.addEventListener("pointermove",go);el.addEventListener("pointerdown",go);el.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch")set(null)});addEventListener("pointerdown",e=>{if(!e.composedPath().includes(el))set(null)});
+  el.addEventListener("keydown",e=>{if(!PLOT)return;const n=PLOT.pts.length-1,i=AT??n,to={ArrowLeft:i-1,ArrowRight:i+1,PageUp:i-(PLOT.weekly?4:7),PageDown:i+(PLOT.weekly?4:7),Home:0,End:n}[e.key];if(e.key==="Escape")set(null);else if(to!==undefined){e.preventDefault();const k=Math.max(0,Math.min(n,to));set(k===n?null:k)}})}
 /* НАПРАВЛЕНИЯ и из чего получилась доля */
 function renderWhy(now,pause){
   const D=Q.dirsOf(SNAP,X),R=pause?null:V.reasonOf(SNAP,now),chain=pause?[]:V.chainOf(SNAP,now),el=$("why"),lim=V.RB.adverse_max;el.hidden=!D.length&&!chain.length&&!pause;
-  el.innerHTML=(D.length?`<h2>${esc(Q.dirsTitle(D))}</h2><p class="lead">Из них складывается балл. Цветом выделено, что действует сейчас, серым — история. Пунктир — граница ${num(lim)}: на ней и ниже направление тянет вниз.</p><div class="dirs">${D.map(d=>`<div><h3>${esc(d.name)}</h3><div class="v"><b>${num(d.v)}</b><span>${d.d===null?"":Math.abs(d.d)<3?"как месяц назад":`${d.d>0?"↑":"↓"} было ${num(d.was)}`}</span></div><div data-dir="${d.id}"></div><p><b class="${d.band==="adverse"?"neg-t":d.band==="supportive"?"pos-t":""}">${esc(d.text[0])}</b> ${esc(d.text[1])}${d.missing.length?` Нет данных: ${esc(d.missing.join(", "))}.`:""}</p></div>`).join("")}</div>`:"")
+  el.innerHTML=(D.length?`<h2>${esc(Q.dirsTitle(D))}</h2><p class="lead">Из них складывается балл. Цветом выделено, что действует сейчас, серым — история. Долю задаёт не сам балл, а то, сколько направлений тянут вниз и сколько поддерживают. Пунктир — граница ${num(lim)}: на ней и ниже направление тянет вниз.</p><div class="dirs">${D.map(d=>`<div><h3>${esc(d.name)}</h3><div class="v"><b>${num(d.v)}</b><span>${d.d===null?"":Math.abs(d.d)<3?"как месяц назад":`${d.d>0?"↑":"↓"} было ${num(d.was)}`}</span></div><div data-dir="${d.id}"></div><p><b class="${d.band==="adverse"?"neg-t":d.band==="supportive"?"pos-t":""}">${esc(d.text[0])}</b> ${esc(d.text[1])}${d.missing.length?` Нет данных: ${esc(d.missing.join(", "))}.`:""}</p></div>`).join("")}</div>`:"")
     +(chain.length>1||R?.note?`<ul class="chain">${chain.length>1?`<li><div><b>${esc(R.title)}</b></div><i>${pc(SNAP.decision.target_pct)}</i></li>${chain.map(c=>`<li><div>${esc(c.name)}${c.text?`<span>${esc(c.text)}</span>`:""}</div><i>${esc(c.value)}</i></li>`).join("")}`:""}</ul>${R?.note?`<p class="fine">${esc(R.note)}</p>`:""}`:"");
   for(const e of el.querySelectorAll("[data-dir]"))e.innerHTML=C.direction("d"+e.dataset.dir,D.find(d=>d.id===e.dataset.dir).line,lim,{w:wide(e)});
 }
@@ -172,15 +171,14 @@ function pastHtml(H){
 /* ЧТО ИЗМЕНИТ ДОЛЮ: что будет дальше, переключатели и условия */
 const IF_ROWS=[["macro","Мировые условия",["тянут вниз","нейтральны","помогают"]],["demand","Спрос",["тянет вниз","нейтрально","помогает"]],["cycle","Цикл и сеть",["тянет вниз","нейтрально","помогает"]],["val","Оценка",["дёшево","обычно","дорого"]]];
 function renderIf(){
-  const own=Q.whatIfNow(SNAP),st=IFS??own,box=$("sim");if(!box)return;const t=SNAP.decision.target_pct,r=Q.whatIf(st),same=Object.keys(own).every(k=>own[k]===st[k]),base=Q.whatIf(own).pct;
+  const own=Q.whatIfNow(SNAP),st=IFS??own,box=$("sim");if(!box||!own)return;const R=Q.ifCard(SNAP,st,clock());
   $("simRows").innerHTML=IF_ROWS.map(([k,name,words])=>`<div class="sw"><span>${esc(name)}</span><div class="seg" role="group" aria-label="${esc(name)}">${seg(`if="${k}" data-to`,(k==="val"?Q.VALS:Q.ZONES).map((z,i)=>[z,words[i]]),st[k])}</div></div>`).join("");
-  const text=same?(base===t?r.text:safe(()=>V.leadOf(SNAP,clock()),"")||r.text):r.text+(r.pct>t?(r.floor?" Вступит в ближайшее решение.":" Нужны два таких дня подряд."):r.pct<t?" Вступит в ближайшее решение.":" Доля не изменится.");
-  $("simCard").innerHTML=`<div class="hd1"><span>${same?"Доля сейчас":"Доля станет"}</span></div><b>${pc(same?t:r.pct)}</b><p>${esc(text)}</p>`;$("simBack").style.visibility=same?"hidden":"visible";
+  $("simCard").innerHTML=`<div class="hd1"><span>${esc(R.title)}</span></div><b>${pc(R.pct)}</b><p>${esc(R.text)}</p>`;$("simBack").style.visibility=R.same?"hidden":"visible";
 }
 function renderChange(now,pause){
   const rows=pause?[]:V.stepsOf(SNAP,now),strong=rows.filter(r=>!r.weak),weak=rows.filter(r=>r.weak),facts=pause?[]:V.heroFacts(SNAP,now).filter(f=>["Что дальше","Риск при вашей доле"].includes(f.label)),can=!pause&&!!Q.whatIfNow(SNAP);
   const row=r=>`<div class="step"><div><b>${esc(r.title)}</b>${r.when?`<span class="when">${esc(up1(r.when))}</span>`:""}${r.text?`<span>${esc(r.text)}</span>`:""}${r.checks?`<ul class="chk">${r.checks.map(c=>`<li class="${c.ok?"ok":""}">${esc(c.label)}: ${c.score===null?"нет данных":c.ok?"да":"нет"}</li>`).join("")}</ul>`:""}</div><i>${fin(r.pct)?`${r.dir==="up"?"↑":r.dir==="dn"?"↓":""}${NB}${pc(r.pct)}`:""}${r.more?"<small>или ниже</small>":""}</i></div>`;
-  $("change").innerHTML=`<h2>Что изменит долю</h2>${pause?`<p class="lead">${esc(dot(pause.text||"Доля скрыта"))} Условия вернутся вместе с долей.</p>`:""}${facts.length?`<div class="facts">${facts.map(f=>`<div><h3>${esc(f.label)}</h3><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div>`).join("")}</div>`:""}${strong.length?`<div class="steps">${strong.map(row).join("")}</div>`:""}${weak.length?more("weak","Маловероятно",esc(weak.map(r=>fin(r.pct)?`доля ${pc(r.pct)}`:r.title).join(", ")),`<div>${weak.map(row).join("")}</div>`):""}${can?`<div class="sim" id="sim"><div><h3>Переключите условия и посмотрите, какую долю дадут правила</h3><div id="simRows" style="margin-top:12px"></div><button type="button" class="rst" id="simBack" data-act="if-reset">Вернуть как сейчас</button></div><div class="card" id="simCard"></div></div>`:""}${more("exec","Как менять","частями или сразу",`<p class="fine" style="margin-top:0">${esc(V.executionSentence(SNAP.monitoring?.assumptions?.tranched_execution))}</p>`)}`;
+  $("change").innerHTML=`<h2>Что изменит долю</h2>${pause?`<p class="lead">${esc(dot(pause.text||"Доля скрыта"))} Условия вернутся вместе с долей.</p>`:""}${facts.length?`<div class="facts">${facts.map(f=>`<div><h3>${esc(f.label)}</h3><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div>`).join("")}</div>`:""}${strong.length?`<div class="steps">${strong.map(row).join("")}</div>`:""}${weak.length?more("weak","Маловероятно",esc(weak.map(r=>fin(r.pct)?`доля ${pc(r.pct)}`:r.title).join(", ")),`<div>${weak.map(row).join("")}</div>`):""}${can?`<div class="sim" id="sim"><div><h3>Переключите условия и посмотрите, какую долю дадут правила</h3><p class="nt" style="margin-top:6px">Остальное остаётся как сейчас: признаки разворота, мировой шок и счёт дней.</p><div id="simRows" style="margin-top:12px"></div><button type="button" class="rst" id="simBack" data-act="if-reset">Вернуть как сейчас</button></div><div class="card" id="simCard" role="status"></div></div>`:""}${more("exec","Как менять","частями или сразу",`<p class="fine" style="margin-top:0">${esc(V.executionSentence(SNAP.monitoring?.assumptions?.tranched_execution))}</p>`)}`;
   if(can)safe(renderIf);
 }
 function renderAhead(now){
@@ -226,7 +224,7 @@ $("themeBtn").onclick=()=>{const next=document.documentElement.dataset.theme==="
 $("refresh").onclick=()=>location.reload();
 addEventListener("click",e=>{
   const b=e.target?.closest?.("[data-act],[data-range],[data-exp],[data-if]");if(!b)return;const d=b.dataset;
-  if(d.act==="reload")refresh();else if(d.act==="more"){LOG_N+=10;renderLog()}else if(d.act==="if-reset"){IFS=null;safe(renderIf)}
+  if(d.act==="reload")refresh();else if(d.act==="more"){const n=LOG_N;LOG_N+=10;renderLog();$("changeLog").querySelectorAll("summary")[n]?.focus()}else if(d.act==="if-reset"){IFS=null;safe(renderIf);$("simRows").querySelector('[aria-pressed="true"]')?.focus()}
   else if(!SNAP)return;else if(d.range){RANGE=d.range;uiSave("range",RANGE);safe(renderPlot);$("range").querySelector(`[data-range="${RANGE}"]`)?.focus()}
   else if(d.exp){EXP=+d.exp;safe(renderDist);$("dist").querySelector(`[data-exp="${EXP}"]`)?.focus()}
   else if(d.if){IFS={...(IFS??Q.whatIfNow(SNAP)),[d.if]:d.to};safe(renderIf);$("simRows").querySelector(`[data-if="${d.if}"][data-to="${d.to}"]`)?.focus()}

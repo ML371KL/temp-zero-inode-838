@@ -258,7 +258,7 @@ export const OPTIONAL_FIELD_MAX_BYTES = {
   events: 2_500,
   target_path: 2_500,
   cycle_chart: 4_600,
-  score_days: 11_000,
+  score_days: 12_000,
   price_lines: 8_600,
   rule_facts: 600,
   diagnostics: 6_000,
@@ -405,6 +405,7 @@ function outlookProblems(value) {
     const r = value.risk;
     if (!isObject(r) || !pctOk(r.target_pct) || !isNumber(r.month_move_pct) || r.month_move_pct < 0 || !Array.isArray(r.losses) || !r.losses.every(l => isObject(l) && isText(l.expiry) && isNumber(l.low68_pct) && isNumber(l.low90_pct) && l.low90_pct <= l.low68_pct) || (r.levels !== undefined && !(Array.isArray(r.levels) && r.levels.every(l => isObject(l) && isNumber(l.usd) && isNumber(l.pct))))) out.push("outlook.risk: нужны доля, месячное колебание и потери на нижних границах");
   }
+  if (value.curve !== undefined && !(isObject(value.curve) && Object.values(value.curve).every(v => Array.isArray(v) && v.length > 4 && v.every(isNumber)))) out.push("outlook.curve: по экспирациям — уровень, шаг и вероятности");
   if (!value.trail.every((p, i) => isObject(p) && isIsoTime(p.t) && isObject(p.e) && (i === 0 || Date.parse(p.t) >= Date.parse(value.trail[i - 1].t)))) out.push("outlook.trail: точки по возрастанию времени");
   return out;
 }
