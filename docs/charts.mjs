@@ -2,7 +2,8 @@
  * ГРАФИКИ: чистые функции «данные и ширина → SVG». Цвет живёт только в классах CSS (page.css), поэтому тема меняется без
  * перерисовки. Каждый график с осью времени отдаёт и точки для подсказки: { svg, x0, x1, rows, at }.
  */
-import { NB, num, pc, spc, sgn, kusd, usd, dayMon, dayWord, fin, MON } from "./view.mjs";
+import { NB, num, pc, spc, sgn, kusd, dayMon, dayWord, fin, MON } from "./view.mjs";
+import { axisMonth } from "./score-view.mjs";
 
 const DAY=864e5,f1=v=>v.toFixed(1);
 export const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -11,9 +12,6 @@ const text=(x,y,t,c="",a="start")=>`<text x="${f1(x)}" y="${f1(y)}" class="${c}"
 const svg=(w,h,body,label)=>`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${body}</svg>`;
 // Разрывы ряда (null) рвут линию, а не соединяют края.
 const broken=(xs,ys,x,y)=>{let out="",run=[];const flush=()=>{if(run.length>1)out+=line(run);run=[]};xs.forEach((t,i)=>{if(fin(ys[i]))run.push([x(t),y(ys[i])]);else flush()});flush();return out};
-// Круглые деления логарифмической шкалы цены.
-const TICKS=[10e3,15e3,20e3,25e3,30e3,40e3,50e3,60e3,70e3,80e3,100e3,120e3,150e3,200e3,300e3,400e3,600e3,1e6];
-const logTicks=(lo,hi,want)=>{const t=TICKS.filter(v=>v>lo*1.03&&v<hi*.97);if(t.length<=want)return t;const out=[];let last=0;for(const v of t)if(!last||Math.log(v/last)>=Math.log(hi/lo)/(want+.5)){out.push(v);last=v}return out};
 // Подписи на одном краю не налезают: раздвигаются от середины, порядок сохраняется.
 export function spread(items,gap,lo,hi){
   const a=items.map(x=>({...x,ly:x.y})).sort((p,q)=>p.y-q.y);
@@ -25,55 +23,6 @@ export function spread(items,gap,lo,hi){
 }
 const hairline=b=>`<g class="hair" visibility="hidden"><line class="cross" y1="0" y2="${f1(b)}"/></g>`;
 const months=(t0,t1)=>{const out=[],d=new Date(t0);d.setDate(1);d.setHours(0,0,0,0);for(;;){d.setMonth(d.getMonth()+1);if(d.getTime()>t1)return out;out.push(d.getTime())}};
-
-/*
- * ШКАЛА ДОЛИ: сколько лимита в BTC сейчас и куда доля может сдвинуться. Стрелки — от нынешней доли к следующей; сроки и условия
- * стоят словами в фактах под шкалой. Пока доля не набрана или не сброшена, метка называется «цель».
- */
-export function scale({now,ways=[],word="сейчас"},{w,phone=false}={}){
-  const top=30,th=phone?30:34,base=top+th,x=v=>v/100*w,marks=ways.filter(m=>m&&fin(m.pct)&&m.pct!==now&&m.pct>=0&&m.pct<=100),H=base+(marks.length?44:8),xn=x(now),y=base+15;
-  let g=`<rect class="sc-bg" x="0" y="${top}" width="${f1(w)}" height="${th}" rx="8"/>`;
-  if(now>0){const e=now>=100?8:0;g+=`<path class="sc-on" d="M8 ${top}H${f1(Math.max(8,xn-e))}${e?`a8 8 0 0 1 8 8V${base-8}a8 8 0 0 1 -8 8`:`V${base}`}H8a8 8 0 0 1 -8 -8V${top+8}a8 8 0 0 1 8 -8Z"/>`}
-  if(now<88&&!marks.some(m=>m.pct>90))g+=text(w-12,top+th/2+5,`100${NB}%`,"sc-s","end");
-  // Подпись метки; у основного сценария — пояснение рядом, если оно не задевает соседнюю подпись.
-  const at=m=>Math.max(14,Math.min(w-(m.pct>=100?22:18),x(m.pct))),NOTE=126;
-  for(const m of marks){const X=x(m.pct),d=m.pct<now?-1:1,tx=at(m),c=m.main?"":" weak";
-    g+=`<path class="sc-tick" d="M${f1(X)} ${top+4}V${base-4}"/>`;
-    if(Math.abs(X-xn)>=34)g+=`<path class="sc-arr${c}" d="M${f1(xn+d*(marks.length>1?6:0))} ${y}H${f1(X-d*2)}m${-d*6} -4.5l${d*6} 4.5l${-d*6} 4.5"/>`;
-    g+=text(tx,base+38,pc(m.pct),"sc-b","middle");
-    if(m.main){const right=tx+24+NOTE<w,a=right?tx+22:tx-22,span=right?[a,a+NOTE]:[a-NOTE,a];if(span[0]>0&&!marks.some(o=>o!==m&&at(o)+18>span[0]&&at(o)-18<span[1]))g+=text(a,base+38,"при нынешней цене","sc-s",right?"start":"end")}}
-  g+=`<path class="sc-halo" d="M${f1(xn)} ${top-5}V${base+5}"/><path class="sc-pin" d="M${f1(Math.max(1.5,Math.min(w-1.5,xn)))} ${top-5}V${base+5}"/>`+text(xn,16,word,"sc-b",xn<30?"start":xn>w-30?"end":"middle");
-  return svg(w,H,g,`${word==="сейчас"?"Доля сейчас":"Цель"} ${pc(now)} лимита${marks.length?`; может стать ${marks.map(m=>pc(m.pct)).join(" или ")}`:""}`);
-}
-
-/*
- * ЦЕНА И ОЖИДАНИЯ РЫНКА. Всё лежит внутри своей ширины: линия цены, веер исходов по ценам опционов и один порог — тот, от
- * которого зависит доля. Подписи — в поле справа и друг на друга не налезают. Между сроками опционов границы проведены по
- * корню из времени в логарифме цены.
- */
-export function priceChart(M,{w,phone=false,mark=null}={}){
-  const gut=phone?44:64,H=phone?270:350,b=H-26,L=30,R=w-gut,past=phone?M.past.filter(p=>M.now.t-p.t<92*DAY):M.past,fan=M.fan,t0=past[0].t,t1=fan?fan.ranges.at(-1).at:M.now.t,x=t=>L+(t-t0)/(t1-t0)*(R-L),xn=x(M.now.t);
-  const lows=[...past.map(p=>p.p),...(fan?fan.ranges.map(r=>r.out[0]):[]),...(mark?[mark.usd]:[])],highs=[...past.map(p=>p.p),...(fan?fan.ranges.map(r=>r.out[1]):[]),...(mark?[mark.usd]:[])],lo=Math.min(...lows)*.95,hi=Math.max(...highs)*1.05,y=v=>8+(Math.log(hi)-Math.log(v))/(Math.log(hi)-Math.log(lo))*(b-12);
-  let g="",ticks="";for(const v of logTicks(lo,hi,phone?4:5)){g+=`<line class="grid" x1="${L}" x2="${f1(R)}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`;ticks+=text(0,y(v)+4.5,num(v/1e3),"tick")}
-  const q=[];let ends=[];
-  if(fan){
-    const S=t=>Math.sqrt(Math.max(0,t-M.now.t)),at=(t,pick)=>{let a={t:M.now.t,v:Math.log(fan.price)};for(const r of fan.ranges){const c={t:r.at,v:Math.log(pick(r))};if(t<=r.at)return Math.exp(a.v+(c.v-a.v)*(S(t)-S(a.t))/(S(c.t)-S(a.t)||1));a=c}return Math.exp(a.v)};
-    for(let t=M.now.t;t<t1;t+=(t1-M.now.t)/44)q.push(t);q.push(t1);
-    const band=(lo,hi)=>line(q.map(t=>[x(t),y(at(t,lo))]))+line([...q].reverse().map(t=>[x(t),y(at(t,hi))])).replace("M","L")+"Z";
-    g+=`<path class="f90" d="${band(r=>r.out[0],r=>r.out[1])}"/><path class="f68" d="${band(r=>r.in[0],r=>r.in[1])}"/>`;
-    const e=fan.ranges.at(-1);ends=[[e.out[1],"tick"],[e.in[1],"lv"],[e.in[0],"lv"],[e.out[0],"tick"]].map(([v,c])=>({y:y(v),t:num(v/1e3),c}));
-    M.fanAt=t=>({in:[at(t,r=>r.in[0]),at(t,r=>r.in[1])],out:[at(t,r=>r.out[0]),at(t,r=>r.out[1])]});
-  }
-  if(mark){g+=`<path class="level rule" d="M${L} ${f1(y(mark.usd))}H${f1(R)}"/>`;ends.push({y:y(mark.usd),t:num(mark.usd/1e3,1),c:"rl"})}
-  for(const e of spread(ends,16,10,b-4))g+=text(R+9,e.ly+4.5,e.t,e.c);
-  g+=`<path class="price" d="${line(past.map(p=>[x(p.t),y(p.p)]))}"/>${ticks}`;
-  for(const m of months(t0,t1-9*DAY)){const X=x(m);g+=`<line class="grid" x1="${f1(X)}" x2="${f1(X)}" y1="${f1(b)}" y2="${H-20}"/>`+text(X+5,H-9,MON[new Date(m).getMonth()],"tick")}
-  // Подпись нынешней цены — с той стороны, где в последние недели не было самой цены.
-  const near=past.slice(-24).map(p=>y(p.p)),yn=y(M.now.p),nowY=near.filter(v=>v<yn-4).length>=near.filter(v=>v>yn+4).length?Math.min(b-6,Math.max(yn,...near)+24):Math.max(14,Math.min(yn,...near)-13);
-  g+=`<line class="now" x1="${f1(xn)}" x2="${f1(xn)}" y1="0" y2="${f1(b)}"/><circle class="nowdot" cx="${f1(xn)}" cy="${f1(yn)}" r="5"/>`+text(xn>L+130?xn-10:xn+10,nowY,`сейчас ${num(M.now.p/1e3,1)}`,"nowv",xn>L+130?"end":"start")+hairline(b);
-  const rows=[...past.map(p=>({t:p.t,x:x(p.t),head:dayWord(p.t),rows:[["price","Цена",usd(p.p)]]})),...q.slice(1).map(t=>{const v=M.fanAt(t),k=u=>num(u/1e3);return{t,x:x(t),head:dayWord(t),rows:[["f68","Две трети исходов",`${k(v.in[0])}–${kusd(v.in[1])}`],["f90","Девять из десяти",`${k(v.out[0])}–${kusd(v.out[1])}`]]}})];
-  return{svg:svg(w,H,g,`Цена BTC с ${dayWord(t0)}; сейчас ${usd(M.now.p)}${fan?`; ${fan.ranges.map(r=>`${r.title} две трети исходов от ${kusd(r.in[0])} до ${kusd(r.in[1])}`).join(", ")}`:""}`),rows,h:H};
-}
 
 // ДОЛЯ СТУПЕНЯМИ: как она менялась. Подписаны ступени, которым хватает места; первыми — долгие.
 export function shareStrip(M,{w,phone=false}={}){
@@ -87,34 +36,18 @@ export function shareStrip(M,{w,phone=false}={}){
   return{svg:svg(w,H,g,`Доля BTC с ${dayWord(t0)}, процентов лимита`),rows:bl.map(s=>({t:s.a,x:(x(s.a)+x(s.b))/2,head:`${dayWord(s.a)} – ${s.b===t1?"сейчас":dayWord(s.b)}`,rows:[["share","Доля",pc(s.pct)]]})),h:H};
 }
 
-// ЦИКЛ: четыре года по неделям. Справа — имя уровня и цена; что уровень меняет, написано в таблице под графиком.
-export function cycle(C,levels,price,{w,phone=false}={}){
-  const gut=phone?46:214,H=phone?280:350,R=w-gut,b=H-26,L=30,t0=C.t[0],t1=C.t.at(-1),x=t=>L+(t-t0)/(t1-t0)*(R-L),all=[...C.price,...C.ma,...C.cost,...levels.map(l=>l.usd),price].filter(fin),lo=Math.min(...all)*.94,hi=Math.max(...all)*1.05,y=v=>8+(Math.log(hi)-Math.log(v))/(Math.log(hi)-Math.log(lo))*(b-14);
-  let g="",ticks="";for(const v of logTicks(lo,hi,phone?4:5)){g+=`<line class="grid" x1="${L}" x2="${f1(R)}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`;ticks+=text(0,y(v)+4.5,num(v/1e3),"tick")}
-  for(let yr=new Date(t0).getFullYear()+1;;yr++){const t=new Date(yr,0,1).getTime();if(t>t1)break;g+=`<line class="grid" x1="${f1(x(t))}" x2="${f1(x(t))}" y1="${f1(b)}" y2="${H-20}"/>`+text(x(t)+5,H-9,String(yr),"tick")}
-  for(const l of spread(levels.map(l=>({...l,y:y(l.usd)})),phone?16:21,12,b-6))g+=(l.kind==="rule"?`<path class="level rule" d="M${f1(L+(R-L)*.72)} ${f1(l.y)}H${f1(R)}"/>`:"")+(Math.abs(l.ly-l.y)>3?`<path class="lead" d="M${f1(R+2)} ${f1(l.y)}L${f1(R+9)} ${f1(l.ly)}"/>`:"")+text(R+(phone?11:12),l.ly+4.5,num(l.usd/1e3,1),l.kind==="rule"?"rl":"lv")+(phone?"":text(R+48,l.ly+4.5,l.name,"ln"));
-  g+=`<path class="cost" d="${broken(C.t,C.cost,x,y)}"/><path class="ma" d="${broken(C.t,C.ma,x,y)}"/><path class="price" d="${broken(C.t,C.price,x,y)}"/>${ticks}<circle class="nowdot" cx="${f1(R)}" cy="${f1(y(price))}" r="5"/>${hairline(b)}`;
-  const rows=C.t.map((t,i)=>({t,x:x(t),head:`${dayWord(t)} ${new Date(t).getFullYear()}`,rows:[["price","Цена",fin(C.price[i])?usd(C.price[i]):"—"],["ma","200-недельная средняя",fin(C.ma[i])?usd(C.ma[i]):"—"],["cost","Средняя цена покупки",fin(C.cost[i])?usd(C.cost[i]):"—"]]}));
-  return{svg:svg(w,H,g,`Цена BTC за четыре года, 200-недельная средняя и средняя цена покупки всех монет. Сейчас ${usd(price)}`),rows,h:H};
-}
-
 // РЕЗУЛЬТАТ: доход линий с начала записи, в процентах от общего нуля.
-export function returns(nav,{w,phone=false,labels}={}){
-  const gut=phone?52:150,H=phone?220:270,L=48,R=w-gut,b=H-24,t0=nav[0].t,t1=nav.at(-1).t,x=t=>L+(t-t0)/(t1-t0)*(R-L),keys=["btc","half","policy"],all=nav.flatMap(d=>keys.map(k=>d[k])).filter(fin),lo=Math.min(0,...all),hi=Math.max(0,...all),p=(hi-lo)*.06||1,y=v=>8+(hi+p-v)/(hi-lo+2*p)*(b-10),step=[1,2,5,10,20,50,100,200,500].find(s=>(hi-lo)/s<=5)||1e3;
+export function returns(nav,{w,phone=false,labels,bare=false}={}){
+  const gut=bare?8:phone?52:150,H=phone?220:270,L=48,R=w-gut,b=H-24,t0=nav[0].t,t1=nav.at(-1).t,x=t=>L+(t-t0)/(t1-t0)*(R-L),keys=bare?["btc","policy"]:["btc","half","policy"],all=nav.flatMap(d=>keys.map(k=>d[k])).filter(fin),lo=Math.min(0,...all),hi=Math.max(0,...all),p=(hi-lo)*.06||1,y=v=>8+(hi+p-v)/(hi-lo+2*p)*(b-10),step=[1,2,5,10,20,50,100,200,500].find(s=>(hi-lo)/s<=5)||1e3;
   let g="",ticks="";for(let v=Math.ceil(lo/step)*step;v<=hi;v+=step){g+=`<line class="grid${v===0?" zero":""}" x1="${L}" x2="${f1(R)}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`;ticks+=text(0,y(v)+4.5,`${sgn(v)}${NB}%`,"tick")}
   for(const m of months(t0,t1-8*DAY))g+=text(x(m)+4,H-8,MON[new Date(m).getMonth()],"tick")+`<line class="grid" x1="${f1(x(m))}" x2="${f1(x(m))}" y1="${f1(b)}" y2="${H-8}"/>`;
-  for(const k of keys)g+=`<path class="r-${k}" d="${broken(nav.map(d=>d.t),nav.map(d=>d[k]),x,y)}"/>`;
+  for(const k of keys)g+=`<path class="r-${k}${k==="policy"&&nav.at(-1)[k]<0?" neg":""}" d="${broken(nav.map(d=>d.t),nav.map(d=>d[k]),x,y)}"/>`;
   g+=ticks;
-  for(const l of spread(keys.filter(k=>fin(nav.at(-1)[k])).map(k=>({k,y:y(nav.at(-1)[k]),v:nav.at(-1)[k]})),phone?16:32,12,b-6))g+=`<path class="lead" d="M${f1(R+2)} ${f1(l.y)}L${f1(R+9)} ${f1(l.ly)}"/><circle class="d-${l.k}" cx="${f1(R)}" cy="${f1(l.y)}" r="4"/>`+(phone?text(R+11,l.ly+4,spc(l.v),"lv"):text(R+14,l.ly,spc(l.v,1),"lv")+text(R+14,l.ly+15,labels[l.k],"ln"));
+  for(const l of spread(keys.filter(k=>fin(nav.at(-1)[k])).map(k=>({k,y:y(nav.at(-1)[k]),v:nav.at(-1)[k]})),phone?16:32,12,b-6))g+=(bare?"":`<path class="lead" d="M${f1(R+2)} ${f1(l.y)}L${f1(R+9)} ${f1(l.ly)}"/>`)+`<circle class="d-${l.k}" cx="${f1(R)}" cy="${f1(l.y)}" r="4"/>`+(bare?"":phone?text(R+11,l.ly+4,spc(l.v),"lv"):text(R+14,l.ly,spc(l.v,1),"lv")+text(R+14,l.ly+15,labels[l.k],"ln"));
   g+=hairline(b);
-  return{svg:svg(w,H,g,`Доход с ${dayWord(t0)}: ${keys.map(k=>`${labels[k]} ${spc(nav.at(-1)[k],1)}`).join(", ")}`),rows:nav.map(d=>({t:d.t,x:x(d.t),head:dayWord(d.t),rows:["policy","half","btc"].filter(k=>fin(d[k])).map(k=>["r-"+k,labels[k],spc(d[k],1)])})),h:H};
+  return{svg:svg(w,H,g,`Доход с ${dayWord(t0)}: ${keys.map(k=>`${labels[k]} ${spc(nav.at(-1)[k],1)}`).join(", ")}`),rows:nav.map(d=>({t:d.t,x:x(d.t),head:dayWord(d.t),rows:["policy","half","btc"].filter(k=>keys.includes(k)&&fin(d[k])).map(k=>["r-"+k,labels[k],spc(d[k],1)])})),h:H};
 }
 
-// Маленький график в строке показателя: форма, без шкалы. Точка — последнее значение.
-export function spark(series,{w=150,h=34}={}){
-  if(series.length<2)return"";const v=series.map(p=>p.v),lo=Math.min(...v),hi=Math.max(...v),t0=series[0].t,t1=series.at(-1).t,x=t=>2+(t-t0)/(t1-t0||1)*(w-8),y=a=>h-4-(hi===lo?.5:(a-lo)/(hi-lo))*(h-8),step=Math.max(1,Math.floor(series.length/70)),pts=series.filter((_,i)=>i%step===0||i===series.length-1).map(p=>[x(p.t),y(p.v)]),zero=lo<0&&hi>0?`<line class="grid" x1="0" x2="${w}" y1="${f1(y(0))}" y2="${f1(y(0))}"/>`:"";
-  return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${zero}<path class="spark" d="${line(pts)}"/><circle class="sparkdot" cx="${f1(pts.at(-1)[0])}" cy="${f1(pts.at(-1)[1])}" r="2.6"/></svg>`;
-}
 // Тот же ряд крупно — в раскрытой строке: шкала, даты, подсказка.
 export function detail(m,{w,phone=false}={}){
   const H=phone?170:190,gut=8,b=H-24,L=58,R=w-gut,s=m.series,v=s.map(p=>p.v),lo=Math.min(...v),hi=Math.max(...v),p=(hi-lo)*.08||Math.abs(hi)*.02||1,t0=s[0].t,t1=s.at(-1).t,x=t=>L+(t-t0)/(t1-t0||1)*(R-L),y=a=>10+(hi+p-a)/(hi-lo+2*p)*(b-14),long=t1-t0>500*DAY;
@@ -122,4 +55,78 @@ export function detail(m,{w,phone=false}={}){
   const label=t=>long?`${MON[new Date(t).getMonth()]} ${new Date(t).getFullYear()}`:dayMon(t);
   g+=text(L,H-6,label(t0),"tick")+text(R,H-6,label(t1),"tick","end")+`<path class="price" d="${line(s.map(q=>[x(q.t),y(q.v)]))}"/>${marks}<circle class="nowdot" cx="${f1(R)}" cy="${f1(y(v.at(-1)))}" r="4.5"/><g class="hair" visibility="hidden"><line class="cross" y1="0" y2="${f1(b)}"/></g>`;
   return{svg:svg(w,H,g,`${m.name}: ${m.unit}`),rows:s.map(q=>({t:q.t,x:x(q.t),head:long||t1-t0<5*DAY?`${dayWord(q.t)}${long?" "+new Date(q.t).getFullYear():""}`:dayWord(q.t),rows:[["price",m.unit||m.name,m.fmt(q.v)]]})),h:H};
+}
+
+/*
+ * СПОКОЙНЫЕ ЛИНИИ. Кривая проходит ровно через точки ряда и не выдумывает новых пиков (монотонная кубическая). Цвет один на график:
+ * серое — история, цвет — то, что действует сейчас; тон (neg, pos, nil) выбирает класс.
+ */
+export const toneOf=v=>!fin(v)||v===0?"nil":v<0?"neg":"pos";
+export function smooth(P){
+  const k=P.length;if(k<3)return line(P);const d=[],m=[];for(let i=0;i<k-1;i++)d.push((P[i+1][1]-P[i][1])/(P[i+1][0]-P[i][0]||1));m[0]=d[0];m[k-1]=d[k-2];for(let i=1;i<k-1;i++)m[i]=d[i-1]*d[i]<=0?0:2*d[i-1]*d[i]/(d[i-1]+d[i]);
+  let o=`M${f1(P[0][0])} ${f1(P[0][1])}`;for(let i=0;i<k-1;i++){const h=(P[i+1][0]-P[i][0])/3;o+=`C${f1(P[i][0]+h)} ${f1(P[i][1]+m[i]*h)} ${f1(P[i+1][0]-h)} ${f1(P[i+1][1]-m[i+1]*h)} ${f1(P[i+1][0])} ${f1(P[i+1][1])}`}return o;
+}
+const runs=(P,pick)=>{const out=[];let r=[];for(const q of P){if(fin(pick(q)))r.push(q);else{if(r.length>1)out.push(r);r=[]}}if(r.length>1)out.push(r);return out};
+const clip=(id,x,y,w,h)=>`<clipPath id="${id}"><rect x="${f1(x)}" y="${f1(y)}" width="${f1(Math.max(0,w))}" height="${f1(h)}"/></clipPath>`,use=id=>` clip-path="url(#${id})"`;
+// Знаковый ряд вокруг нуля: последний отрезок одного знака — цветом, всё до него — серым.
+function signed(id,P,X,Y,w,h,cls=""){
+  const pt=P.map(q=>[X(q),Y(q.v)]),n=P.length-1,cur=P[n].v,y0=Y(0),L=smooth(pt),A=`${L}L${f1(pt[n][0])} ${f1(y0)}L${f1(pt[0][0])} ${f1(y0)}Z`,tone=toneOf(cur);let xs=w+4;
+  if(cur){let k=n;while(k>=0&&P[k].v*cur>0)k--;const a=k<0?0:Math.abs(P[k].v),b=k<0?1:Math.abs(P[k+1].v);xs=k<0?-4:pt[k][0]+(pt[k+1][0]-pt[k][0])*a/(a+b)}
+  return`<defs>${clip(id+"a",-4,-20,xs+4,h+40)}${clip(id+"b",xs,-20,w+8-xs,h+40)}<linearGradient id="${id}g" x1="0" x2="0" y1="${f1(y0)}" y2="${cur<0?h:0}" gradientUnits="userSpaceOnUse"><stop class="g0 ${tone}"/><stop offset="1" class="g1 ${tone}"/></linearGradient></defs><path class="past" d="${A}"${use(id+"a")}/><path class="hist ${cls}" d="${L}"${use(id+"a")}/>${cur?`<path style="fill:url(#${id}g)" d="${A}"${use(id+"b")}/><path class="cur ${tone} ${cls}" d="${L}"${use(id+"b")}/>`:""}`;
+}
+const span=(P,w)=>q=>1+(q.t-P[0].t)/(P.at(-1).t-P[0].t||1)*(w-8);
+const edge=(x,y,t,w,c)=>text(x<44?Math.max(0,x-3):x>w-44?w:x,y,t,c,x<44?"start":x>w-44?"end":"middle");
+/*
+ * ГЛАВНЫЙ ГРАФИК: балл и цена на одной оси. Подписи — в поле справа, у концов своих линий: число и имя; на телефоне — только числа, имена
+ * стоят строкой под графиком. at — номер выбранной точки: числа поля показывают её, а не последнюю.
+ */
+export const GUTTER={wide:236,phone:58};
+const gutter=(items,x,phone)=>items.map(z=>`${Math.abs(z.ly-z.y)>3?`<path class="lead" d="M${f1(x-2)} ${f1(z.y)}C${f1(x+8)} ${f1(z.y)} ${f1(x+6)} ${f1(z.ly)} ${f1(x+(phone?12:16))} ${f1(z.ly)}"/>`:""}${text(x+(phone?16:22),z.ly+6,z.v,`gv ${z.c||""}`)}${phone?"":text(x+72,z.ly+5.5,z.n,"gn")}`).join("");
+export function plot(M,{w,phone=false,at=null,names,mark=null,price}={}){
+  const P=M.pts,W=w-(phone?GUTTER.phone:GUTTER.wide),X=span(P,W),L=P.length-1,c=at===null?L:Math.max(0,Math.min(L,at)),q=P[c],past=c!==L,z=P[L],xq=X(q),near=x=>(past&&Math.abs(x-xq)<14)||W-7-x<3,rule=h=>past?`<path class="rule" d="M${f1(xq)} 0V${h}"/>`:"";
+  const best=(pick,s)=>P.reduce((b,p,i)=>fin(pick(p))&&(b<0||s*pick(p)>s*pick(P[b]))?i:b,-1),fmt=v=>num(v/1e3,1);
+  let score;{
+    const h=216,H=h+18,mx=best(p=>p.s,1),mn=best(p=>p.s,-1),up=Math.max(28,P[mx].s+9),lo=Math.min(-60,P[mn].s-9),Y=v=>16+(up-v)/(up-lo)*(h-16),y0=Y(0),yz=Y(z.s),tone=past?"nil":toneOf(z.s);
+    const put=(i,dy,t)=>near(X(P[i]))?"":edge(X(P[i]),Y(P[i].s)+dy,t,W,"ext");
+    score=svg(w,H,signed("s",P.map(p=>({t:p.t,v:p.s})),X,Y,W,h,M.weekly?"thin":"")+`<path class="zero" d="M0 ${f1(y0)}H${f1(W)}"/>${put(mx,-10,sgn(P[mx].s))}${put(mn,20,num(P[mn].s))}${rule(H)}<circle class="halo ${tone}" cx="${f1(xq)}" cy="${f1(Y(q.s))}" r="10"/><circle class="dot ${tone}" cx="${f1(xq)}" cy="${f1(Y(q.s))}" r="5"/>${Math.abs(yz-y0)<24?"":text(W+(phone?16:22),y0+5,"0","gz")}${gutter(spread([{y:yz,v:sgn(past?q.s:z.s),n:past?"балл в этот день":"балл сейчас",c:past?"":toneOf(z.s)}],22,8,h),W,phone)}`,
+      `Балл рынка: сейчас ${num(z.s)}, наибольший ${sgn(P[mx].s)}, наименьший ${num(P[mn].s)}`);
+  }
+  let money;{
+    const H=290,bot=H-34,f=M.weekly?Math.log:v=>v,K=["w","d","c"],all=[...P.flatMap(p=>[p.p,...K.map(k=>p.l?.[k])]),price,mark].filter(v=>fin(v)&&v>0),a=f(Math.min(...all)),b=f(Math.max(...all)),Y=v=>22+(b-f(v))/(b-a||1)*(bot-30),mx=best(p=>p.p,1),mn=best(p=>p.p,-1);let ax="";
+    if(M.weekly){for(let y=new Date(P[0].t).getUTCFullYear()+1;y<=new Date(z.t).getUTCFullYear();y++){const x=X({t:Date.UTC(y,0,1)});if(x>16&&x<W-20&&(W>520||M.range==="four"||y%2===0))ax+=text(x,H-6,String(y),"tick","middle")}}
+    else{let last=-99;for(const p of P){const d=new Date(p.t),x=X(p);if(d.getUTCDate()===1&&x>14&&x<W-14&&x-last>44){ax+=text(x,H-6,axisMonth(p.t),"tick","middle");last=x}}}
+    const lines=K.map(k=>runs(P,p=>p.l?.[k]).map(r=>`<path class="ln-${k}" d="${smooth(r.map(p=>[X(p),Y(p.l[k])]))}"/>`).join("")).join(""),x0=Math.max(0,W-Math.min(120,W*.16)),items=[{y:Y(price),v:fmt(past?q.p:price),n:names.p,c:"on"},...K.filter(k=>fin(z.l?.[k])).map(k=>({y:Y(z.l[k]),v:fin(q.l?.[k])?fmt(q.l[k]):"—",n:names[k]})),...(fin(mark)?[{y:Y(mark),v:fmt(mark),n:names.m}]:[])];
+    money=svg(w,H,`${lines}${fin(mark)?`<path class="ln-m" d="M${f1(x0)} ${f1(Y(mark))}H${f1(W-7)}"/>`:""}<path class="price" d="${smooth(P.map(p=>[X(p),Y(p.p)]))}"/>${near(X(P[mx]))?"":edge(X(P[mx]),Y(P[mx].p)-9,fmt(P[mx].p),W,"ext")}${near(X(P[mn]))?"":edge(X(P[mn]),Y(P[mn].p)+20,fmt(P[mn].p),W,"ext")}${ax}${rule(bot+8)}${past?K.map(k=>fin(q.l?.[k])?`<circle class="ring" cx="${f1(xq)}" cy="${f1(Y(q.l[k]))}" r="3"/>`:"").join(""):""}<circle class="pdot" cx="${f1(xq)}" cy="${f1(Y(q.p))}" r="4.5"/>${gutter(spread(items,23,12,bot),W,phone)}`,
+      `Цена BTC ${kusd(price,1)}${K.filter(k=>fin(z.l?.[k])).map(k=>`; ${names[k]} ${fmt(z.l[k])}`).join("")}${fin(mark)?`; порог «дёшево» ${fmt(mark)}`:""}`);
+  }
+  return{score,money,x:X,inner:W};
+}
+// Точка ряда под указателем.
+export function pick(M,w,phone,px){const W=w-(phone?GUTTER.phone:GUTTER.wide),X=span(M.pts,W);let b=0;M.pts.forEach((p,i)=>{if(Math.abs(X(p)-px)<Math.abs(X(M.pts[b])-px))b=i});return b}
+// Ход балла за срок: от пустой точки к сплошной.
+export function mini(series,tone,{w,h=40}={}){
+  if(series.length<2)return"";const v=series.map(p=>p.v),lo=Math.min(...v),hi=Math.max(...v),m=Math.max(hi-lo,12),X=span(series,w-6),Y=a=>6+((lo+hi)/2+m/2-a)/m*(h-12),P=series.map(p=>[3+X(p),Y(p.v)]),z=P.at(-1);
+  return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="hist thin" d="${smooth(P)}"/><circle class="open" cx="${f1(P[0][0])}" cy="${f1(P[0][1])}" r="3"/><circle class="dot ${tone}" cx="${f1(z[0])}" cy="${f1(z[1])}" r="4"/></svg>`;
+}
+// Направление с первой записи; пунктир — граница, за которой оно тянет вниз.
+export function direction(id,series,limit,{w,h=84}={}){
+  if(series.length<2)return"";const lo=Math.min(-60,...series.map(p=>p.v))-4,hi=Math.max(28,...series.map(p=>p.v))+4,X=span(series,w),Y=v=>(hi-v)/(hi-lo)*h,z=series.at(-1);
+  return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${signed(id,series,X,Y,w,h,"thin")}<path class="zero" d="M0 ${f1(Y(0))}H${w}"/><path class="limit" d="M0 ${f1(Y(limit))}H${w}"/><circle class="dot ${toneOf(z.v)}" cx="${f1(X(z))}" cy="${f1(Y(z.v))}" r="4"/></svg>`;
+}
+// Ряд показателя в строке: последний месяц — цветом нынешнего балла.
+export function rowLine(id,series,tone,since,{w,h=64}={}){
+  if(series.length<2)return"";const v=series.map(p=>p.v),lo=Math.min(...v),hi=Math.max(...v),X=span(series,w-6),Y=a=>7+(hi===lo?.5:(hi-a)/(hi-lo))*(h-14),step=Math.max(1,Math.floor(series.length/180)),S=series.filter((_,i)=>i%step===0||i===series.length-1),P=S.map(p=>[3+X(p),Y(p.v)]),L=smooth(P),z=P.at(-1),m=3+X({t:Math.max(series[0].t,Math.min(since,series.at(-1).t))});
+  return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs>${clip(id+"a",-2,-4,m+2,h+8)}${clip(id+"b",m,-4,w-m+4,h+8)}<linearGradient id="${id}g" x1="0" x2="0" y1="0" y2="1"><stop class="g1 ${tone}"/><stop offset="1" class="g0 ${tone}"/></linearGradient></defs><path style="fill:url(#${id}g)" d="${L}L${f1(z[0])} ${h}L${f1(P[0][0])} ${h}Z"${use(id+"b")}/><path class="hist thin" d="${L}"${use(id+"a")}/><path class="cur ${tone}" d="${L}"${use(id+"b")}/><circle class="dot ${tone}" cx="${f1(z[0])}" cy="${f1(z[1])}" r="4"/></svg>`;
+}
+// Балл показателя на шкале −2…+2: пустая точка — месяц назад, сплошная — сейчас.
+export function gauge(now,was,{w,h=24}={}){
+  if(!fin(now))return"";const X=v=>9+(Math.max(-2,Math.min(2,v))+2)/4*(w-18),y=h/2,tone=toneOf(now),moved=fin(was)&&was!==now;
+  return`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path class="gg" d="M9 ${y}H${f1(w-9)}"/><path class="gm" d="M${f1(X(0))} ${y-7}V${y+7}"/>${moved?`<path class="gl ${tone}" d="M${f1(X(was))} ${y}H${f1(X(now))}"/><circle class="open ${tone}" cx="${f1(X(was))}" cy="${y}" r="5"/>`:""}<circle class="dot flat ${tone}" cx="${f1(X(now))}" cy="${y}" r="7"/></svg>`;
+}
+// Сто исходов по ценам опционов: столбцы — шаг цены, выделен тот, где цена сейчас.
+export function outcomes(D,price,{w,phone=false}={}){
+  const H=180,b=H-36,B=D.bins,g=phone?3:6,bw=(w-g*(B.length-1))/B.length,mx=Math.max(...B.map(q=>q.p),1);let s="";
+  B.forEach((q,i)=>{const x=i*(bw+g),h=Math.max(2,q.p/mx*(b-22)),mid=((q.lo??q.hi-D.step)+(q.hi??q.lo+D.step))/2,on=(q.lo===null||price>=q.lo)&&(q.hi===null||price<q.hi);
+    s+=`<rect class="oc ${on?"on":mid>price?"up":""}" x="${f1(x)}" y="${f1(b-h)}" width="${f1(bw)}" height="${f1(h)}" rx="${f1(Math.min(5,bw/4))}"/>${q.p>=2.5?text(x+bw/2,b-h-8,num(q.p),"ext","middle"):""}${q.lo!==null&&(!phone||i%2)?text(Math.max(10,x-g/2),H-12,num(q.lo/1e3),"tick","middle"):""}`});
+  return svg(w,H,s,`Шансы цены BTC ${D.title}: ${B.map(q=>`${q.lo===null?`ниже ${num(q.hi/1e3)}`:q.hi===null?`выше ${num(q.lo/1e3)}`:`${num(q.lo/1e3)}–${num(q.hi/1e3)}`} — ${num(q.p)} %`).join(", ")}`);
 }

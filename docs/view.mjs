@@ -194,7 +194,7 @@ export const ruleScore=(S,m)=>{const L=liveIn(S),s=L&&m&&m.vote&&m.strategic?L.f
 // кандидата сервера; иначе подсказки называют соседние ступени без условий.
 const treeV1=(M,D,C)=>{const a=[M,D,C].filter(x=>x==="adverse").length;return a>=2?"defensive":D==="adverse"?"deteriorating":a?"transition":D==="supportive"&&(C==="supportive"||M==="supportive")?"constructive":M==="supportive"&&C==="supportive"&&D==="neutral"?"unconfirmed_positive":"transition"};
 const lofty=r=>r==="constructive"||r==="unconfirmed_positive",dear=F=>F.val==null||F.val<=-1;
-function candOf(b,F){
+export function candOf(b,F){
   let r=treeV1(b.macro,b.demand,b.cycle);
   if(dear(F)&&lofty(r))r="transition";
   return applyStrategicDetectorPolicyV1({strategic:r,macroShockState:F.shock,distributionState:"calm",recoveryState:F.rec});

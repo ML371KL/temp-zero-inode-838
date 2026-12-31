@@ -4,11 +4,11 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SCORE_FAMILIES, SCORE_NAMES, blockScore, decodeScore, encodeScore, marketScore } from "../docs/score-line-v1.mjs";
+import { SCORE_FAMILIES, SCORE_NAMES, blockScore, decodeScore, encodeScore, factRowV1, marketScore } from "../docs/score-line-v1.mjs";
 import { MODEL_POLICY_V1 } from "../docs/model-policy-v1.mjs";
 import { POLICY_V3_CANDIDATE, blockScoresV1Port } from "../docs/policy-v3-candidate.mjs";
 import { SCORE_REFERENCE_V1 } from "../docs/score-reference-v1.mjs";
-import { FACT_DAYS, SCORE_DAYS_MAX, factRowV1, priceLinesV1, scoreDaysOkV1, scoreDaysV1 } from "./score-days-v1.mjs";
+import { FACT_DAYS, SCORE_DAYS_MAX, priceLinesV1, scoreDaysOkV1, scoreDaysV1 } from "./score-days-v1.mjs";
 import { OPTIONAL_FIELD_MAX_BYTES, jsonBytesV1, optionalFieldProblemsV1 } from "./public-snapshot-contract.mjs";
 const J=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8")),DAY=864e5,eq=(a,b,m="не равно")=>assert.deepEqual(a,b,`${m}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`.slice(0,600)),T=s=>Date.parse(s),seed=J("./score-days-seed-v1.json"),archive=J("../docs/market-archive-v1.json");
 
