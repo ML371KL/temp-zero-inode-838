@@ -1,5 +1,6 @@
 // Storage contract for the public snapshot. This is deliberately separate from the
 // allocation/model policies: changing the representation must never change a decision.
+import { SCORE_DAYS_MAX, scoreDaysOkV1 } from "./score-days-v1.mjs";
 export const PUBLIC_SNAPSHOT_MAX_BYTES = 3_000_000;
 export const HISTORY_RETENTION_DAYS = 730;
 export const HISTORY_HOURLY_DAYS = 14;
@@ -252,12 +253,14 @@ export const OPTIONAL_FIELD_MAX_BYTES = {
   outlook: 12_000,
   events: 2_500,
   target_path: 2_500,
-  cycle_chart: 6_000,
+  cycle_chart: 4_600,
+  score_days: 11_000,
+  price_lines: 8_600,
   rule_facts: 600,
   diagnostics: 6_000,
   etf_legs: 2_000,
 };
-export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "rule_facts", "diagnostics"];
+export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "score_days", "price_lines", "rule_facts", "diagnostics"];
 
 const REGIME_LABELS = new Set(["constructive", "unconfirmed_positive", "transition", "deteriorating", "defensive", "insufficient", "emergency",
   "spot_led", "balanced", "overheated_supported", "fragile", "demand_break", "deleveraging", "short_squeeze"]);
@@ -425,6 +428,14 @@ function ruleFactsProblems(value) {
   if (!isObject(value)) return ["rule_facts: ожидался объект"];
   return Object.entries(value).flatMap(([k, v]) => v === null || (Object.hasOwn(RULE_FACTS, k) && isObject(v) && Object.entries(v).every(([f, x]) => RULE_FACTS[k].includes(f) && (x === null || isNumber(x))) && (!RULE_FACTS[k].includes("score") || isNumber(v.score))) ? [] : [`rule_facts.${k}: ожидались числа семьи`]);
 }
+// История баллов и опорные линии цены — только для страницы. Форму ряда знает тот, кто его пишет (score-days-v1.mjs).
+function scoreDaysProblems(value) {
+  return scoreDaysOkV1(value) && value.price.length <= SCORE_DAYS_MAX ? [] : ["score_days: ряд суток от from — цена, знаки одиннадцати семей одной длины и строки facts"];
+}
+function priceLinesProblems(value) {
+  const rows = isObject(value) && isText(value.from) ? [value.ma_200w, value.ma_200d, value.cost] : [];
+  return rows.length && rows.every(r => Array.isArray(r) && r.length > 0 && r.length === rows[0].length && r.length <= SCORE_DAYS_MAX && r.every(v => v === null || (isNumber(v) && v > 0))) ? [] : ["price_lines: from и три ряда одной длины"];
+}
 function dataWarningsProblems(value) {
   if (!Array.isArray(value)) return ["data_warnings: ожидался массив"];
   const out = [];
@@ -464,6 +475,8 @@ const OPTIONAL_FIELD_CHECKS = {
   events: eventsProblems,
   target_path: targetPathProblems,
   cycle_chart: cycleChartProblems,
+  score_days: scoreDaysProblems,
+  price_lines: priceLinesProblems,
   rule_facts: ruleFactsProblems,
   diagnostics: diagnosticsProblems,
   etf_legs: etfLegsProblems,
