@@ -146,7 +146,7 @@ function fillRow(d){
 /* ЧТО ЭТО ЗНАЧИТ ДЛЯ ЦЕНЫ: как бывало при таком балле, чего ждут опционы, уровни и прошлые случаи */
 function renderMeaning(){
   const R=Q.levelRows(X),tone=C.toneOf(X?.now.s);
-  $("levels90").innerHTML=`<h3 class="hh">Как часто цена росла за ${num(R.days)} дней</h3><div class="hs">${R.rows.map(r=>`<span class="${r.on?"on":""}">${esc(r.name)}</span><i class="${r.on?`on ${tone}`:""}" style="width:${r.up}%"></i><span class="${r.on?"on":""}">${pc(r.up)}</span>`).join("")}</div><p class="nt">Слева балл рынка${X?", выделен нынешний":""}. Дни с ${esc(R.since)} по ${esc(R.until)}, в среднем цена росла в ${pc(R.all)} случаев. Отдельных эпизодов мало, от ${R.min} до ${R.max} на строку.</p>`;
+  $("levels90").innerHTML=`<h3 class="hh">Как часто цена росла за ${num(R.days)} дней</h3><div class="hs">${R.rows.map(r=>`<span class="${r.on?"on":""}">${esc(r.name)}</span><i class="${r.on?`on ${tone}`:""}" style="width:${r.up}%"></i><span class="${r.on?"on":""}">${pc(r.up)}</span>`).join("")}</div><p class="nt">Слева балл рынка${X?", выделен нынешний":""}. Дни с ${esc(R.since)} по ${esc(R.until)}, в среднем цена росла в ${pc(R.all)} случаев. Отдельных эпизодов мало, от ${R.min} до ${R.max} на строку, и правила подбирались на этой же истории.</p>`;
   renderDist();const H=V.outlookOf(SNAP),lv=V.levelsOf(SNAP),past=pastHtml(H?.history);
   const table=lv.length?`<table class="lvt"><thead><tr><th>Уровень</th><th>тыс.${NB}$</th><th>Что меняет</th></tr></thead><tbody>${lv.map(l=>`<tr><td>${esc(l.name)}</td><td><b>${num(l.usd/1e3,1)}</b></td><td>${esc(up1(l.text))}</td></tr>`).join("")}</tbody></table>`:"";
   $("odds").innerHTML=(table?more("levels","Уровни цены","что меняет каждый",`<div>${table}</div>`):"")+(H?more("odds","Вероятности по уровням","из цен опционов",`<div id="oddsBox"></div>`):"")+(past?more("past","Что бывало после таких дней","каждый случай отдельно",`<div>${past}</div>`):"");
@@ -171,7 +171,7 @@ function pastHtml(H){
 /* ЧТО ИЗМЕНИТ ДОЛЮ: что будет дальше, переключатели и условия */
 const IF_ROWS=[["macro","Мировые условия",["тянут вниз","нейтральны","помогают"]],["demand","Спрос",["тянет вниз","нейтрально","помогает"]],["cycle","Цикл и сеть",["тянет вниз","нейтрально","помогает"]],["val","Оценка",["дёшево","обычно","дорого"]]];
 function renderIf(){
-  const own=Q.whatIfNow(SNAP),st=IFS??own,box=$("sim");if(!box||!own)return;const R=Q.ifCard(SNAP,st,clock());
+  const own=Q.whatIfNow(SNAP),st={...own,...IFS},box=$("sim");if(!box||!own)return;const R=Q.ifCard(SNAP,st,clock());
   $("simRows").innerHTML=IF_ROWS.map(([k,name,words])=>`<div class="sw"><span>${esc(name)}</span><div class="seg" role="group" aria-label="${esc(name)}">${seg(`if="${k}" data-to`,(k==="val"?Q.VALS:Q.ZONES).map((z,i)=>[z,words[i]]),st[k])}</div></div>`).join("");
   $("simCard").innerHTML=`<div class="hd1"><span>${esc(R.title)}</span></div><b>${pc(R.pct)}</b><p>${esc(R.text)}</p>`;$("simBack").style.visibility=R.same?"hidden":"visible";
 }
@@ -227,7 +227,7 @@ addEventListener("click",e=>{
   if(d.act==="reload")refresh();else if(d.act==="more"){const n=LOG_N;LOG_N+=10;renderLog();$("changeLog").querySelectorAll("summary")[n]?.focus()}else if(d.act==="if-reset"){IFS=null;safe(renderIf);$("simRows").querySelector('[aria-pressed="true"]')?.focus()}
   else if(!SNAP)return;else if(d.range){RANGE=d.range;uiSave("range",RANGE);safe(renderPlot);$("range").querySelector(`[data-range="${RANGE}"]`)?.focus()}
   else if(d.exp){EXP=+d.exp;safe(renderDist);$("dist").querySelector(`[data-exp="${EXP}"]`)?.focus()}
-  else if(d.if){IFS={...(IFS??Q.whatIfNow(SNAP)),[d.if]:d.to};safe(renderIf);$("simRows").querySelector(`[data-if="${d.if}"][data-to="${d.to}"]`)?.focus()}
+  else if(d.if){IFS={...IFS,[d.if]:d.to};safe(renderIf);$("simRows").querySelector(`[data-if="${d.if}"][data-to="${d.to}"]`)?.focus()}
 });
 addEventListener("toggle",e=>{const d=e.target;if(!d?.dataset)return;if(d.dataset.more){uiSave("more-"+d.dataset.more,d.open);if(d.open&&SNAP){if(d.dataset.more==="log")safe(renderLog);if(d.dataset.more==="rest")safe(()=>paintRows(d))}}if(d.classList.contains("row")){if(d.open){OPEN.add(d.dataset.id);fillRow(d)}else OPEN.delete(d.dataset.id)}},true);
 if(ui()["more-log"])$("log-sec").open=true;

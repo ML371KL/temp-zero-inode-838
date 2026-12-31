@@ -61,12 +61,14 @@ const randomState=(R,extra={})=>{
 {
   const base={liquidity:.5,conditions:-.5,stress:0,stablecoins:-1.5,institutional:-1,network:0,activity:-.5,miners:-1,exchange_supply:0},say=(o,share=true)=>{const S=snap({rows:days(40,0),...o,live:{...base,...o.live}});return plain(Q.priceSense(S,Q.scoreOf(S),share)).split(" % ").at(-1).replace(/^.*?всего на \d+ %\. /,"")},text=o=>{const S=snap({rows:days(40,0),...o,live:{...base,...o.live}});return plain(Q.priceSense(S,Q.scoreOf(S))).replace(/^.*?(?:всего )?на \d+ %\. ?/,"")};
   eq(text({live:{etf:-.5},d:68100,w:70000}),"Если цена удержится выше 68,1 тыс. $, доля может подняться до 20 %. Закрытие дня ниже 45,0 тыс. $ поднимет её до 40 %.");
-  eq(text({live:{etf:0},d:68100,w:70000,st:{s:"defensive"}}),"Если цена останется прежней, доля поднимется до 80 %. Если цена удержится выше 63,0 тыс. $, доля останется 5 %.");
-  eq(text({live:{etf:0},d:68100,w:70000,st:{s:"defensive",p:"transition",n:1,fl:1}}),"Если цена останется прежней, доля поднимется до 80 %. Закрытие дня выше 63,0 тыс. $ опустит долю до 5 %.");
+  eq(text({live:{etf:0},d:68100,w:70000,st:{s:"defensive"}}),"Если цена и данные не изменятся, доля поднимется до 80 %. Если цена удержится выше 63,0 тыс. $, доля останется 5 %.");
+  eq(text({live:{etf:0},d:68100,w:70000,st:{s:"defensive",p:"transition",n:1,fl:1}}),"Если цена и данные не изменятся, доля поднимется до 80 %. Закрытие дня выше 63,0 тыс. $ опустит долю до 5 %.");
   eq(text({live:{etf:-.5},close:44000,d:68100,w:70000,st:{s:"defensive",cf:1}}).includes("Если цена удержится выше 45,0 тыс. $, доля может опуститься до 5 %."),true);
   const S=snap({rows:days(40,0),live:{...base,etf:-.5},d:68100,w:70000}),X=Q.scoreOf(S);assert.doesNotMatch(Q.priceSense(S,X,false),/дол[яюи]/,"на паузе о доле ни слова");assert.ok(!say({live:{etf:0}},false).includes("дол"));
   eq([plain(Q.linesOf(S).names.m),plain(Q.linesOf(S,false).names.m),Q.linesOf(S).mark],["ниже — доля 40 %","порог «дёшево»",45000]);eq(plain(Q.linesOf(snap({live:{...base,etf:0},st:{s:"defensive"}})).names.m),"порог «дёшево»","признаки разворота уже ведут выше 40 %");
   eq([plain(Q.linesOf(S).names.w),plain(Q.linesOf(S).names.d)],["средняя за 200 недель","средняя за 200 дней"]);
+  {const H=snap({rows:days(40,0),close:60000,d:65000,w:66000,live:{...base,etf:-.5}});for(const[close,word]of [[44000,"в убытке"],[60000,"в прибыли"]]){const Z=snap({rows:days(40,0),close,live:base});assert.ok(plain(Q.priceSense(Z,Q.scoreOf(Z))).includes(`Средний владелец биткоина ${word}`),word)}
+    const Z=snap({rows:days(40,0),close:66000,d:64000,w:70000,live:{...base,etf:-.5}}),M=Q.priceMoves(Z);eq([Math.round(M.down.usd),M.down.pct],[64000,5]);eq(plain(Q.linesOf(Z).names.m),"порог «дёшево»","долю меняет другая цена")}
   const none={stay:null,up:null,down:null};for(const bad of [{rule_facts:null},{live_inputs:null},{regime:{strategic:"emergency"}},{valuation_levels:null},{price:null}])eq(Q.priceMoves({...S,...bad}),none,JSON.stringify(bad));
   const odd=structuredClone(S);odd.live_inputs.families.cycle.trend=0;eq(Q.priceMoves(odd).up,null,"модель цены не воспроизводит вчерашнее закрытие — молчит");
 }
@@ -85,15 +87,36 @@ const randomState=(R,extra={})=>{
   assert.ok(n>700&&moved>200&&rise>60,`сверено ${n}, доля сменилась ${moved}, выросла ${rise}, пропущено ${skip}`);
   eq([Q.whatIfNow({...snap(),live_inputs:null}),Q.whatIfNow({...snap(),regime:{strategic:"emergency"}})],[null,null]);
 }
+/*
+ * СПИСОК «ЧТО ИЗМЕНИТ ДОЛЮ» ПРОТИВ ДВИЖКА. Строка о режиме обещает долю на своём решении: ухудшение — на ближайшем, улучшение — на втором. Условие
+ * строки набирается баллами, и движок обязан дать ту же долю в тот же день; без условия доля в тот день должна быть другой.
+ */
+{
+  const R=random(23),opts=[-2,-1.5,-1,-.5,0,.5,1,1.5,2],FREE={"Мировые условия":["macro",["liquidity","conditions","stress"]],"Спрос":["demand",["stablecoins","institutional"]],"Цикл и сеть":["cycle",["network","activity","miners"]]};let n=0,floors=0;
+  for(let k=0;k<700;k++){
+    const{S,st,close,d,w,f}=randomState(R),now=readAt(f,close,d,w),W=V.whyOf(S);if(!W.ok)continue;const t=S.decision.target_pct,stay=future(st,now.f,now.v);
+    for(const row of V.stepsOf(S,NOW,W)){
+      const m=[...plain(row.text).matchAll(/(Мировые условия|Спрос|Цикл и сеть): сейчас ([−+\d]+), нужно (выше|ниже) ([−+]\d+)/g)];if(!m.length||row.weak||row.more)continue;let g={...now.f},ok=true;
+      for(const[,name,,side,edge]of m){const[b,free]=FREE[name],lim=+edge.replace("−","-"),up=side==="выше",zone=up?(lim<0?"neutral":"supportive"):(lim>0?"neutral":"adverse");let hit=null;const go=(i,x)=>{if(hit)return;if(i===free.length){if(V.bandOf(blockScore(b,q=>x[q]))===zone&&(b!=="macro"||(E.macroShockStateV1Port(x)==="fired")===(E.macroShockStateV1Port(now.f)==="fired")))hit=x;return}for(const v of opts)go(i+1,{...x,[free[i]]:v})};go(0,g);if(hit)g=hit;else ok=false}
+      if(!ok)continue;const day=row.dir==="up"?1:0,want=future(st,g,now.v);n++;if(st.fl||st.cf)floors++;eq(row.pct,want[day],`${row.dir} «${plain(row.title)}»: ${JSON.stringify([st,now.f,t])}`);assert.ok(row.dir==="up"?want[day]>stay[day]:want[day]<t&&want[day]!==stay[day],`строка ничего не меняет: ${JSON.stringify([st,now.f,t,stay,want])}`);
+    }
+  }
+  // Строка под направлениями: улучшение, которое обгонит пол восстановления, не называется, обычное — называется.
+  const base={liquidity:.5,conditions:-.5,stress:0,stablecoins:-1.5,institutional:-1,network:0,activity:-.5,miners:-1,exchange_supply:0},note=o=>{const x=V.reasonOf(snap({d:68100,w:70000,...o,live:{...base,...o.live}}),NOW).note;return x&&plain(x)};
+  eq(note({live:{etf:0},st:{s:"defensive"}}),null);eq(note({live:{etf:-.5,miners:0,activity:0},st:{s:"defensive"}}),"По свежим данным режим — «ухудшается», это 20 %. Вступит после двух дней подряд.");
+  assert.ok(n>300&&floors>60,`строк сверено ${n}, при действующих полах ${floors}`);
+}
 // Слова переключателей: срок и причина — те же случаи, что у проверяющих выпуска.
 {
   const base={liquidity:.5,conditions:-.5,stress:0,etf:0,stablecoins:-1.5,institutional:-1,network:0,activity:-.5,miners:-1,exchange_supply:0},card=(o,ch={})=>{const S=snap({rows:days(40,0),d:68100,w:70000,...o,live:{...base,...o.live}}),C=Q.ifCard(S,{...Q.whatIfNow(S),...ch},NOW);return[plain(C.title),C.pct,plain(C.text)]},Y=n=>({st:[{s:"defensive"},{s:"defensive",p:"transition",n:1,fl:1},{s:"transition",fl:2},{s:"transition",fl:3}][n]});
-  eq(card(Y(0)),["Доля сейчас",5,"Для такого рынка правила держат 5 % лимита. Если всё так и останется, доля поднимется до 80 % ступенями: 40, 60 и 80."]);
+  eq(card(Y(0)),["Доля сейчас",5,"Вниз тянут спрос и «цикл и сеть». Но есть признаки разворота. Если всё так и останется, доля поднимется до 80 % ступенями: 40, 60 и 80."]);
+  {const S=snap({rows:days(40,0),d:68100,w:70000,live:{...base,etf:-.5},close:52000,st:{s:"transition"}});eq(plain(Q.ifCard(S,Q.whatIfNow(S),NOW).text),"Вниз тянут спрос и «цикл и сеть». Если всё так и останется, доля опустится до 5 %.")}
+  eq(Q.whatIfNow(snap({live:base,close:47000,st:{s:"defensive",cf:1,cx:1}})).val,"usual","пол ещё стоит, а «дёшево» прошло: оценка — обычная");
   eq(card(Y(1),{macro:"supportive"}),["Доля станет",80,"Вниз тянут спрос и «цикл и сеть». Но есть признаки разворота: доля не ниже 80 %. Не сразу: 60 и 80 %, по ступени в день."]);
   eq(card(Y(3),{demand:"neutral"}),["Доля станет",80,"Вниз тянет только «цикл и сеть». Но есть признаки разворота: доля не ниже 80 %. Доля не изменится."]);
   eq(card({st:{s:"defensive",cf:1},close:44000,live:{etf:-.5,miners:-2}},{val:"usual"}).slice(1),[5,"Вниз тянут спрос и «цикл и сеть». Нужны три таких дня подряд."]);
   const shock={live:{liquidity:-1,conditions:-1,stress:-1,etf:-.5,stablecoins:0,institutional:0,activity:0,miners:0,network:.5}};eq(card(shock,{val:"dear"}).slice(1),[20,"Вниз тянут только мировые условия. Но действует мировой шок: доля не выше 20 %. Доля не изменится."]);eq(card(shock,{macro:"neutral"})[1],45);
-  eq(card({live:{etf:1,stablecoins:1,institutional:1,liquidity:1,conditions:1,stress:1,network:1,activity:1,miners:1}},{cycle:"supportive",val:"dear"})[2].includes("Но биткоин дорогой: доля не выше 45 %."),true);eq(card({live:{etf:-1,stablecoins:-1,institutional:0,activity:0,miners:0}},{demand:"neutral",cycle:"supportive"})[2].startsWith("«Цикл и сеть» поддерживает рост, но этого мало."),true,"фраза с большой буквы");
+  eq(card({live:{etf:1,stablecoins:1,institutional:1,liquidity:1,conditions:1,stress:1,network:1,activity:1,miners:1}},{cycle:"supportive",val:"dear"})[2].includes("Но биткоин дорогой: доля не выше 45 %."),true);eq(card({live:{etf:-1,stablecoins:-1,institutional:0,activity:0,miners:0}},{demand:"neutral",cycle:"supportive"})[2].startsWith("«Цикл и сеть» поддерживает рост, одного этого мало."),true,"фраза с большой буквы");
 }
 // КАРТОЧКА ДОЛИ: число — из решения, а не ступень режима; цвет и метка — по делу; «что дальше» — путь сборщика.
 {
@@ -102,11 +125,14 @@ const randomState=(R,extra={})=>{
   const cut=Q.cardOf(snap({live:base,monitoring:log(45,5,3)}),NOW);eq([cut.pct,cut.tone,cut.tag,plain(cut.lines[0])],[5,"cut","Нужно продать","Сократить до 5 %"]);
   const S=snap({live:{...base,etf:0},st:{s:"defensive"},monitoring:log(40,5,300),target_path:path(5,[step(0,40,["recovery_floor"]),step(1,60,["recovery_floor"]),step(2,80,["recovery_floor"])])}),hold=Q.cardOf(S,NOW);eq([hold.pct,hold.tone,plain(hold.lines[0]),plain(hold.next)],[5,null,"Держать, ничего делать не нужно","Завтра доля поднимется до 40 %, затем до 60 и 80 %, если данные не изменятся."]);
   eq(plain(Q.aheadOf({...S,target_path:path(5,[step(3,40),step(9,60)])},NOW)),"14 января доля поднимется до 40 %, если данные не изменятся.","дальняя ступень не выдаётся за следующий день");eq(Q.aheadOf({...S,target_path:path(5,[])},NOW),null);eq(Q.aheadOf({...S,target_path:null},NOW),null);eq(Q.aheadOf({...S,target_path:path(45,[step(0,5)])},NOW),null,"путь не от этой доли");
+  eq([[80,[45,100]],[5,[40,60,80]],[45,[20,5]],[5,[40,5]],[40,[60,80,20]]].map(([t,a])=>plain(Q.wayWords(t,a.map(pct=>({pct}))))),["сначала опустится до 45 %, потом поднимется до 100 %","поднимется до 80 %","опустится до 5 %","сначала поднимется до 40 %, потом опустится до 5 %","сначала поднимется до 80 %, потом опустится до 20 %"]);
+  {const T=snap({live:{...base,etf:0},st:{s:"transition",fl:3},monitoring:log(5,80,300)});eq(plain(Q.aheadOf({...T,target_path:path(80,[step(0,45),step(1,100)])},NOW)),"Завтра доля опустится до 45 %, а потом поднимется до 100 %, если данные не изменятся.")}
   eq(plain(Q.aheadOf({...snap({live:base,close:44000,st:{s:"defensive",cf:1}}),target_path:path(40,[step(9,5)],[{price_usd:42000,at:at(12),target_pct:5},{price_usd:46000,at:at(5),target_pct:5}])},NOW)),"Между 16 января и 23 января доля опустится до 5 %, если цена останется 42–46 тыс. $.");
 }
 // ДОЛЯ ВЫБРАННОГО ДНЯ: та, с которой закончились сутки решения, сколько бы минут после часа решения оно ни шло.
 {
   const ch=(t,from,to)=>({t,from_pct:from,to_pct:to}),S={monitoring:{target_change_log:[ch("2027-01-05T06:12:05Z",45,40),ch("2027-01-07T09:40:00Z",40,5),ch("2027-01-08T06:05:00Z",5,20)]}},on=d=>Q.shareOn(S,Date.parse(`2027-01-0${d}T06:00:00Z`));eq([4,5,6,7,8,9].map(on),[null,40,40,5,20,20]);
+  const edge={monitoring:{target_change_log:[ch("2027-01-06T05:59:00Z",45,0),ch("2027-01-06T06:00:30Z",0,45)]}};eq([5,6].map(d=>Q.shareOn(edge,Date.parse(`2027-01-0${d}T06:00:00Z`))),[0,45],"сутки решения — от часа решения до часа решения");
 }
 // НАПРАВЛЕНИЯ: «чего не хватает» — наименьшая прибавка, после которой зона перестаёт быть неблагоприятной.
 for(const live of [all(-2),all(-1),{...all(0),etf:-1,stablecoins:-1,institutional:-1},{...all(0),trend:-1,miners:-1,activity:-.5},{...all(0),liquidity:-1,conditions:-.5}]){

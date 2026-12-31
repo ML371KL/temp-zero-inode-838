@@ -11,6 +11,7 @@ import { MODEL_POLICY_V1 } from "./model-policy-v1.mjs";
 import { EXECUTION_POLICY_V1 } from "./execution-policy-v1.mjs";
 import { POLICY_SUITE_V3 } from "./policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE } from "./policy-v3-candidate.mjs";
+import { capitulationFloorStepV3, dailyHysteresisStepV3 } from "./policy-v3-candidate.mjs";
 import { OUTLOOK_REFERENCE_V1 } from "./outlook-reference-v1.mjs";
 
 export const fin=Number.isFinite,arr=x=>Array.isArray(x)?x:[],objs=x=>arr(x).filter(o=>o&&typeof o==="object"),isObj=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
@@ -235,9 +236,25 @@ export function reasonOf(S,now){
   const note=liveNote(S,now);
   return{title,lines:out,note,regime:s,base,floor};
 }
+/*
+ * СЛЕДУЮЩИЕ РЕШЕНИЯ ПРИ НЕИЗМЕННЫХ УСЛОВИЯХ — шагами движка (порядок — stepV3) от состояния, записанного в снимке: режим, засчитанный день
+ * повышения, ступень пола восстановления, счёт снятия пола капитуляции. cand — режим по этим условиям, live — признаки разворота действуют.
+ */
+export function stepsAhead(S,{cand,live,cheap},n){
+  const m=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},k=isObj(S.decision?.inputs?.capitulation_floor)?S.decision.inputs.capitulation_floor:{},out=[];let r={s:S.regime?.strategic,p:m.pending?.candidate??null,n:m.pending?.fixes??0},rung=floorOf(S).rung,cap={cf:k.active===true?1:0,cx:Number.isInteger(k.clear_fixes)?k.clear_fixes:0};
+  for(let i=0;i<n;i++){r=dailyHysteresisStepV3(r,cand);rung=live?Math.min(FL.length,rung+1):0;cap=capitulationFloorStepV3(cap,cheap);out.push({regime:r.s,rung,cap:cap.cf===1})}
+  return out;
+}
+// Доля на решении k (0 — ближайшее), если режим по данным станет cand, а оценка, признаки разворота и шок не изменятся. Доли режимов — из снимка
+// (regime_targets_pct, с полами, какие стоят сейчас); пол уходит — из лестницы правил. floor — только полы.
+function sharesAhead(S){
+  const R=isObj(S.decision?.regime_targets_pct)?S.decision.regime_targets_pct:{},F=factsOf(S),rung=floorOf(S).rung,had=!!capState(S),live=F.rec==="good"&&F.shock!=="fired",fl=n=>n?FL[n-1]:0;
+  const at=(cand,k)=>{const x=stepsAhead(S,{cand,live,cheap:F.cheap},k+1).at(-1),floor=Math.max(fl(x.rung),x.cap?CAP:0),own=x.rung<rung||(had&&!x.cap)?V3.ladder[x.regime]:R[x.regime];return{pct:fin(own)?Math.max(own,floor):null,byRegime:fin(own)&&V3.ladder[x.regime]>floor}};
+  return liveIn(S)?at:cand=>({pct:R[cand]??null,byRegime:true});
+}
 // Режим по свежим данным, если он уже не тот, что действует. Ухудшение принимается сразу, улучшение — на второй день подряд.
 function liveNote(S,now){
-  const s=S.regime?.strategic,c=liveIn(S)?.candidate,O=POLICY_V1.strategic_order,to=S.decision?.regime_targets_pct?.[c];if(!known(s)||!known(c)||c===s)return null;
+  const s=S.regime?.strategic,c=liveIn(S)?.candidate,O=POLICY_V1.strategic_order;if(!known(s)||!known(c)||c===s)return null;const up=O.indexOf(c)>O.indexOf(s),x=sharesAhead(S)(c,up?1:0),to=x.pct;if(up&&fin(to)&&to!==S.decision.target_pct&&!x.byRegime)return null;
   const head=`По свежим данным режим — ${reg(c)}`;
   return!fin(to)?`${head}.`:to===S.decision.target_pct?`${head}. Пока держит пол, на${NB}долю это не влияет.`:`${head}, это ${pc(to)}. Вступит ${O.indexOf(c)<O.indexOf(s)?whenFix(fixOf(S).at,now):"после двух дней подряд"}.`;
 }
@@ -245,13 +262,14 @@ function liveNote(S,now){
 // ЧТО ИЗМЕНИТ ДОЛЮ. Доли — из снимка: regime_targets_pct уже учитывает полы. Строка: доля, условие, где мы сейчас, срок.
 const MOVE={up:{neutral:["перестанет тянуть вниз","перестанут тянуть вниз"],supportive:["начнёт поддерживать","начнут поддерживать"]},dn:{adverse:["потянет вниз","потянут вниз"],neutral:["перестанет поддерживать","перестанут поддерживать"]}};
 function routesOf(S,rows){
-  const R=S.decision?.regime_targets_pct||{},target=S.decision?.target_pct,F=factsOf(S),opt=rows.map(r=>r.score==null||!r.n?[{b:r.band,k:0}]:BANDS.map(b=>({b,k:b===r.band?0:hop(r.score,r.n,b)})).filter(o=>o.k!=null));
+  const at=sharesAhead(S),target=S.decision?.target_pct,F=factsOf(S),stay=[0,1].map(k=>at(F.cand,k).pct),opt=rows.map(r=>r.score==null||!r.n?[{b:r.band,k:0}]:BANDS.map(b=>({b,k:b===r.band?0:hop(r.score,r.n,b)})).filter(o=>o.k!=null));
   const better=(x,y,nearer)=>!y||x.k<y.k||(x.k===y.k&&(x.moves.length<y.moves.length||(x.moves.length===y.moves.length&&nearer)));let up=null,down=null;
   for(const m of opt[0])for(const d of opt[1])for(const c of opt[2]){
-    const k=m.k+d.k+c.k,t=R[candOf({macro:m.b,demand:d.b,cycle:c.b},F)];if(!k||!fin(t))continue;
-    const x={pct:t,k,moves:[m,d,c].map((o,i)=>({row:rows[i],to:o.b,k:o.k})).filter(o=>o.k)};
-    if(t>target&&better(x,up,up&&t<up.pct))up=x;
-    if(t<target&&better(x,down,down&&t>down.pct))down=x;
+    const k=m.k+d.k+c.k,cand=candOf({macro:m.b,demand:d.b,cycle:c.b},F);if(!k)continue;const lo=at(cand,0).pct,hi=at(cand,1).pct;
+    const x={k,moves:[m,d,c].map((o,i)=>({row:rows[i],to:o.b,k:o.k})).filter(o=>o.k)};
+    // Улучшение — на втором решении, ухудшение — на ближайшем; строка есть, только если без этого условия доля в тот день будет другой.
+    if(fin(hi)&&hi>target&&hi>stay[1]&&better(x,up,up&&hi<up.pct))up={...x,pct:hi};
+    if(fin(lo)&&lo<target&&lo!==stay[0]&&better(x,down,down&&lo>down.pct))down={...x,pct:lo};
   }
   return{up,down};
 }
@@ -279,7 +297,7 @@ function capExit(S,F,now){
   return{title:"BTC перестанет быть исторически дешёвым",text,when};
 }
 export function stepsOf(S,now,w=whyOf(S)){
-  const D=S.decision||{},target=D.target_pct,base=D.base_target_pct,b=arr(D.binding_overlays),s=S.regime?.strategic,R=isObj(D.regime_targets_pct)?D.regime_targets_pct:{},meta=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},first=[],hint=[];
+  const D=S.decision||{},target=D.target_pct,base=D.base_target_pct,b=arr(D.binding_overlays),s=S.regime?.strategic,R=isObj(D.regime_targets_pct)?D.regime_targets_pct:{},at=sharesAhead(S),meta=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},first=[],hint=[];
   if(!fin(target))return[];
   if(legacy(S))return[{dir:"",pct:null,title:"Снимок принят прежними правилами",text:"Условия смены появятся со следующим снимком.",when:null}];
   const F=factsOf(S),fl=floorOf(S),FX=fixOf(S),onFix=whenFix(FX.at,now),twice=FX.at?`не раньше ${dayTime(T(FX.at)+DAY,now)}: нужны два дня подряд`:"нужны два дня подряд",live=F.rec==="good"&&F.shock!=="fired",checks=F.parts;
@@ -292,17 +310,19 @@ export function stepsOf(S,now,w=whyOf(S)){
     if(after<target)first.push({dir:"dn",pct:after,more:true,title:"Признаки разворота пропадут",text:`${cap1(twoOf)}, и${NB}цена ${recPx?`ниже ${kusd(recPx,1)}`:`среди ${VAL.recovery_anchor_below_percentile}${NB}% самых дешёвых дней`}.`,when:onFix,checks})}
   else if(b.includes("capitulation_floor")&&fin(base))first.push({dir:"dn",pct:base,...capExit(S,F,now)});
   let up=null,dn=null;
-  const step=fl.rung&&live&&fin(fl.next)&&fl.next>target?{dir:"up",pct:fl.next,title:"Признаки разворота продержатся ещё день",text:`${cap1(twoOf)}. Пол восстановления поднимется на ступень ${fl.rung+1} из${NB}${FL.length}.`,when:onFix,checks}:null,above=x=>fin(x)&&x>target&&!(step&&step.pct>=x);
+  const step=fl.rung&&live&&fin(fl.next)&&fl.next>target?{dir:"up",pct:fl.next,title:"Признаки разворота продержатся ещё день",text:`${cap1(twoOf)}. Пол восстановления поднимется на ступень ${fl.rung+1} из${NB}${FL.length}.`,when:onFix,checks}:null;
+  // Режим, чью ступень в его день обгонит пол, в список не идёт: доля тогда будет выше.
+  const above=x=>!!x&&fin(x.pct)&&x.pct>target&&x.byRegime;
   // Повышение, ждущее второго дня; режим по свежим данным, которого решение ещё не видело.
-  const pend=isObj(meta.pending)&&known(meta.pending.candidate)?meta.pending:null,pt=pend?R[pend.candidate]:null,cand=known(F.cand)&&F.cand!==s?F.cand:null,ct=cand?R[cand]:null,fading=pend&&known(F.cand)&&F.cand!==pend.candidate;
-  if(pend&&above(pt))up={dir:"up",pct:pt,title:`Режим ${reg(pend.candidate)} подтвердится второй день подряд`,text:fading?`Первый день засчитан, но по свежим данным режим уже ${reg(F.cand)}.`:"Первый день засчитан.",when:whenFix(FX.hold,now),weak:!!fading};
-  if(!up&&above(ct))up={dir:"up",pct:ct,title:`Режим станет ${reg(cand)}`,text:"По свежим данным уже так.",when:twice};
-  if(fin(ct)&&ct<target)dn={dir:"dn",pct:ct,title:`Режим станет ${reg(cand)}`,text:"По свежим данным уже так.",when:onFix};
+  const pend=isObj(meta.pending)&&known(meta.pending.candidate)?meta.pending:null,pt=pend?at(pend.candidate,0):null,cand=known(F.cand)&&F.cand!==s?F.cand:null,ct=cand?at(cand,1):null,cd=cand?at(cand,0).pct:null,fading=pend&&known(F.cand)&&F.cand!==pend.candidate;
+  if(pend&&above(pt))up={dir:"up",pct:pt.pct,title:`Режим ${reg(pend.candidate)} подтвердится второй день подряд`,text:fading?`Первый день засчитан, но по свежим данным режим уже ${reg(F.cand)}.`:"Первый день засчитан.",when:whenFix(FX.hold,now),weak:!!fading};
+  if(!up&&above(ct))up={dir:"up",pct:ct.pct,title:`Режим станет ${reg(cand)}`,text:"По свежим данным уже так.",when:twice};
+  if(fin(cd)&&cd<target)dn={dir:"dn",pct:cd,title:`Режим станет ${reg(cand)}`,text:"По свежим данным уже так.",when:onFix};
   if(w.ok){const r=routesOf(S,w.rows);
-    if(!up&&r.up&&above(r.up.pct))up={dir:"up",pct:r.up.pct,...routeText(r.up),when:twice};
+    if(!up&&r.up)up={dir:"up",pct:r.up.pct,...routeText(r.up),when:twice};
     if(!dn&&r.down)dn={dir:"dn",pct:r.down.pct,...routeText(r.down),when:onFix};
   }else{const O=POLICY_V1.strategic_order,i=O.indexOf(s),shut=x=>lofty(x)&&(!fin(F.p)||F.p>=gatePct());
-    if(!up)for(let k=i+1;i>=0&&k<O.length;k++)if(!shut(O[k])&&above(R[O[k]])){up={dir:"up",pct:R[O[k]],title:`Режим станет ${reg(O[k])}`,text:"",when:twice};break}
+    if(!up)for(let k=i+1;i>=0&&k<O.length;k++)if(!shut(O[k])&&fin(R[O[k]])&&R[O[k]]>target){up={dir:"up",pct:R[O[k]],title:`Режим станет ${reg(O[k])}`,text:"",when:twice};break}
     if(!dn)for(let k=i-1;k>0;k--)if(fin(R[O[k]])&&R[O[k]]<target){dn={dir:"dn",pct:R[O[k]],more:true,title:"Режим ухудшится",text:"",when:onFix};break}
   }
   if(!up&&target<V3.ladder.unconfirmed_positive&&(F.val===null||F.val<=-1))hint.push({dir:"",pct:null,title:`Выше ${pc(V3.ladder.transition)} доля не поднимется`,text:F.val===null?"Нет данных об оценке BTC.":`BTC ${cheaper(F)}. Нужно меньше ${gatePct()}${NB}%.`,when:null});

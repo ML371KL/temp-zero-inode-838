@@ -6,8 +6,8 @@
 import { MODEL_POLICY_V1 } from "./model-policy-v1.mjs";
 import { SCORE_FAMILIES, SCORE_NAMES, blockScore, decodeScore, factRowV1, marketScore } from "./score-line-v1.mjs";
 import { SCORE_REFERENCE_V1 } from "./score-reference-v1.mjs";
-import { allocationDecisionV3, capitulationFloorStepV3, dailyHysteresisStepV3, recoveryStateV1Port } from "./policy-v3-candidate.mjs";
-import { CAP, FL, MON, NB, V3, actionOf, bandOf, blockRows, candOf, changeLog, dateWord, dayTime, factsOf, fin, fixOf, floorOf, kusd, leadOf, liveIn, nextOf, num, pathOf, pc, plural, rulePx, sgn, spc, whyOf } from "./view.mjs";
+import { allocationDecisionV3, recoveryStateV1Port } from "./policy-v3-candidate.mjs";
+import { CAP, MON, NB, V3, actionOf, bandOf, blockRows, candOf, changeLog, dateWord, dayTime, factsOf, fin, fixOf, kusd, leadOf, liveIn, nextOf, num, pathOf, pc, plural, rulePx, sgn, spc, stepsAhead, whyOf } from "./view.mjs";
 
 const DAY=864e5,HOUR=36e5,dayNo=t=>Math.floor(t/DAY),isObj=x=>!!x&&typeof x==="object"&&!Array.isArray(x),low=s=>s?s[0].toLowerCase()+s.slice(1):"",cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
 export const BLOCKS=Object.keys(SCORE_FAMILIES),familyBlock=k=>BLOCKS.find(b=>SCORE_FAMILIES[b].includes(k))??null;
@@ -58,21 +58,20 @@ export function plotOf(X,A,range){
   if(long){const t0=Date.parse(A.from+"T06:00:00Z"),first=X.days[0].t,cut=range==="four"?now.t-4*365.25*DAY:0,old=A.price.map((p,i)=>({t:t0+i*7*DAY,p,s:A.score[i],l:{w:A.ma_200w[i],d:A.ma_200d[i],c:A.cost[i]}})).filter(q=>q.t<first&&q.t>=cut&&fin(q.p)&&fin(q.s));pts=[...old,...X.days.filter(q=>(now.day-q.day)%7===0)]}
   const d=new Date(X.days[0].t);return{pts,weekly:long,range:long?range:"days",first:X.days[0].t,title:X.days.length>340?"За год":`С${NB}${["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"][d.getUTCMonth()]}`};
 }
-/*
- * ПУТЬ ДОЛИ ПРИ НЕИЗМЕННЫХ УСЛОВИЯХ — шагами движка (порядок — stepV3), от состояния, которое записано в снимке: режим, засчитанный день
- * повышения, ступень пола восстановления, счёт снятия пола капитуляции. Условия: зоны трёх направлений, балл оценки, «дёшево», якорь
- * разворота, признаки разворота и шок. Шести решений хватает, чтобы путь встал: повышение ждёт двух дней, полы — трёх.
- */
+// ПУТЬ ДОЛИ ПРИ НЕИЗМЕННЫХ УСЛОВИЯХ (stepsAhead в view.mjs). Условия: зоны трёх направлений, балл оценки, «дёшево», якорь разворота, признаки
+// разворота и шок. Шести решений хватает, чтобы путь встал: повышение ждёт двух дней, полы — трёх.
 const STEPS=6;
 export function pathFor(S,c){
-  const m=isObj(S.regime_meta?.strategic)?S.regime_meta.strategic:{},k=isObj(S.decision?.inputs?.capitulation_floor)?S.decision.inputs.capitulation_floor:{},cand=candOf(c,c),live=c.rec==="good"&&c.shock!=="fired",out=[];
-  let r={s:S.regime?.strategic,p:m.pending?.candidate??null,n:m.pending?.fixes??0},fl=floorOf(S).rung,cap={cf:k.active===true?1:0,cx:Number.isInteger(k.clear_fixes)?k.clear_fixes:0};
-  for(let i=0;i<STEPS;i++){r=dailyHysteresisStepV3(r,cand);fl=live?Math.min(FL.length,fl+1):0;cap=capitulationFloorStepV3(cap,c.cheap);out.push(allocationDecisionV3({strategic:r.s,floorCloses:fl,cheap:cap.cf===1}).target_pct)}
-  return out;
+  return stepsAhead(S,{cand:candOf(c,c),live:c.rec==="good"&&c.shock!=="fired",cheap:c.cheap},STEPS).map(x=>allocationDecisionV3({strategic:x.regime,floorCloses:x.rung,cheap:x.cap}).target_pct);
 }
 const condOf=S=>{const F=factsOf(S);return{...Object.fromEntries(whyOf(S).rows.map(r=>[r.key,r.band])),val:F.val,cheap:F.cheap,anchor:F.anchor,rec:F.rec,shock:F.shock}};
 // Ступени пути: {day — которое решение по счёту, pct}.
 export const movesFor=(t,path)=>{let was=t;const out=[];path.forEach((pct,i)=>{if(pct!==was)out.push({day:i+1,pct});was=pct});return out};
+// Путь словами: в одну сторону — до конца, с поворотом — обе части.
+const go=(from,to)=>`${to>from?"поднимется":"опустится"} до${NB}${pc(to)}`;
+export function wayWords(t,moves){
+  const v=[t,...moves.map(m=>m.pct)],i=v.findIndex((x,k)=>k>1&&(x>v[k-1])!==(v[1]>t));return i<0?go(t,v.at(-1)):`сначала ${go(t,v[i-1])}, потом ${go(v[i-1],v.at(-1))}`;
+}
 const usable=S=>!!liveIn(S)&&fin(S?.decision?.target_pct)&&S.regime?.strategic!=="emergency"&&whyOf(S).ok;
 /*
  * ЦЕНЫ, КОТОРЫЕ МЕНЯЮТ ДОЛЮ: ближайшая сверху и снизу, за которой путь доли кончается не там, где без движения цены. Цена входит в правило
@@ -97,7 +96,7 @@ export function priceSense(S,X,share=true){
   if(!X)return"";const{w,d,c}=X.now.l??{},p=X.now.p,t=S.decision?.target_pct,M=share?priceMoves(S):{stay:null,up:null,down:null},out=[];
   if(fin(w)&&fin(d))out.push(p<w&&p<d?"Цена ниже обеих длинных средних: рынок слабее своего обычного уровня.":p>w&&p>d?"Цена выше обеих длинных средних: рынок сильнее своего обычного уровня.":"Цена между двумя длинными средними.");
   if(fin(c)){const m=(p/c-1)*100;out.push(Math.abs(m)<.5?"Средний владелец биткоина на нуле.":`Средний владелец биткоина ${m>0?"в прибыли":"в убытке"} ${Math.abs(m)<10?"всего ":""}на${NB}${pc(Math.abs(m))}.`)}
-  if(M.stay?.length)out.push(`Если цена останется прежней, доля ${M.stay.at(-1).pct>t?"поднимется":"опустится"} до${NB}${pc(M.stay.at(-1).pct)}.`);
+  if(M.stay?.length)out.push(`Если цена и данные не изменятся, доля ${wayWords(t,M.stay)}.`);
   // Одно ближайшее решение — «закрытие дня», иначе цене надо удержаться.
   const say=(m,side,it)=>{const v=m.pct,at=`${side} ${kusd(m.usd,1)}`,fast=m.moves.length===1&&m.moves[0].day===1;return v===t?`Если цена удержится ${at}, ${it?"она":"доля"} останется ${pc(v)}.`:fast?`Закрытие дня ${at} ${v>t?"поднимет":"опустит"} ${it?"её":"долю"} до${NB}${pc(v)}.`:`Если цена удержится ${at}, ${it?"она":"доля"} может ${v>t?"подняться":"опуститься"} до${NB}${pc(v)}.`};
   if(M.up)out.push(say(M.up,"выше",false));if(M.down)out.push(say(M.down,"ниже",!!M.up));
@@ -155,11 +154,11 @@ export function whatIf(S,st){
   if(st.val!==own.val){c.val=st.val==="dear"?-1:st.val==="cheap"?1:0;c.cheap=st.val==="cheap";c.anchor=c.cheap||(st.val==="usual"&&now.anchor);c.rec=recoveryStateV1Port({anchor:c.anchor,trend:L.families.cycle?.trend,etf:L.families.demand?.etf,exchangeSupply:L.families.demand?.exchange_supply}).state}
   const path=pathFor(S,c),pct=path.at(-1),moves=movesFor(t,path),bare={...st,val:0,shock:"calm",rec:"calm"},free=candOf(bare,bare),dear=candOf(bare,{...bare,val:c.val}),shut=candOf(bare,{...bare,val:c.val,shock:c.shock}),of=z=>BLOCKS.filter(b=>st[b]===z).map(b=>NM[b]),lows=of("adverse"),ups=of("supportive"),list=a=>a.length>2?`${a.slice(0,-1).join(", ")} и${NB}${a.at(-1)}`:a.join(` и${NB}`),many=a=>a.length>1||a[0]===NM.macro;let text;
   if(lows.length===3)text="Вниз тянут все три направления.";else if(lows.length)text=`Вниз ${many(lows)?"тянут":"тянет"} ${lows.length===1?"только ":""}${list(lows)}.`;
-  else if(V3.ladder[free]>V3.ladder.transition)text=`Рост ${many(ups)?"поддерживают":"поддерживает"} ${list(ups)}.`;else text=ups.length?`${first(list(ups))} ${many(ups)?"поддерживают":"поддерживает"} рост, но этого мало.`:"Перевеса нет ни у кого.";
+  else if(V3.ladder[free]>V3.ladder.transition)text=`Рост ${many(ups)?"поддерживают":"поддерживает"} ${list(ups)}.`;else text=ups.length?`${first(list(ups))} ${many(ups)?"поддерживают":"поддерживает"} рост, одного этого мало.`:"Перевеса нет ни у кого.";
   if(dear!==free)text+=` Но биткоин дорогой: доля не выше ${pc(V3.ladder.transition)}.`;
   if(shut!==dear)text+=` Но действует мировой шок: доля не выше ${pc(V3.ladder[shut])}.`;
-  if(pct>V3.ladder[shut])text+=c.rec==="good"&&c.shock!=="fired"&&pct>(c.cheap?CAP:0)?` Но есть признаки разворота: доля не ниже ${pc(pct)}.`:` Но биткоин исторически дёшев: доля не ниже ${pc(pct)}.`;
-  return{pct,text,moves,same:Object.keys(own).every(k=>own[k]===st[k]),when:whenMoves(moves)};
+  const lift=pct>V3.ladder[shut]?c.rec==="good"&&c.shock!=="fired"&&pct>(c.cheap?CAP:0)?"Но есть признаки разворота":"Но биткоин исторически дёшев":"",base=lift?`${text} ${lift}.`:text;if(lift)text+=` ${lift}: доля не ниже ${pc(pct)}.`;
+  return{pct,text,base,moves,same:Object.keys(own).every(k=>own[k]===st[k]),when:whenMoves(moves)};
 }
 const DAYS=["","","два","три","четыре","пять","шесть"],and=a=>a.length>1?`${a.slice(0,-1).join(", ")} и${NB}${a.at(-1)}`:a[0];
 function whenMoves(m){
@@ -169,8 +168,8 @@ function whenMoves(m){
 }
 // Карточка переключателей: нынешнее положение показывает долю из решения и куда она идёт сама, другое — чем кончится путь.
 export function ifCard(S,st,now){
-  const r=whatIf(S,st),t=S.decision.target_pct,own=r.moves.length||(S.decision.binding_overlays||[]).length?leadOf(S,now)||r.text:r.text;
-  return r.same?{title:"Доля сейчас",pct:t,same:true,text:own+(r.moves.length?` Если всё так и останется, доля ${r.moves.at(-1).pct>t?"поднимется":"опустится"} до${NB}${pc(r.moves.at(-1).pct)}${r.moves.length>1?` ступенями: ${and(r.moves.map(x=>num(x.pct)))}`:""}.`:"")}:{title:"Доля станет",pct:r.pct,same:false,text:`${r.text} ${r.when}`};
+  const r=whatIf(S,st),t=S.decision.target_pct,own=(S.decision.binding_overlays||[]).length?leadOf(S,now)||r.text:r.moves.length?r.base:r.text;
+  return r.same?{title:"Доля сейчас",pct:t,same:true,text:own+(r.moves.length?` Если всё так и останется, доля ${wayWords(t,r.moves)}${r.moves.length>1&&!wayWords(t,r.moves).startsWith("сначала")?` ступенями: ${and(r.moves.map(x=>num(x.pct)))}`:""}.`:"")}:{title:"Доля станет",pct:r.pct,same:false,text:`${r.text} ${r.when}`};
 }
 
 /*
@@ -188,8 +187,9 @@ export function cardOf(S,now){
 // Куда доля пойдёт сама. Дни подряд — одной фразой, дальняя смена — со сроком и ценой, при которой он верен.
 export function aheadOf(S,now){
   const N=nextOf(S,now),P=pathOf(S);if(!N||N.kind==="calm")return null;
-  const run=[P.moves[0]];for(const m of P.moves.slice(1)){if(m.at-run.at(-1).at<=1.5*DAY&&m.pct>run.at(-1).pct===(run[0].pct>S.decision.target_pct))run.push(m);else break}
-  const verb=N.kind==="up"?"поднимется":"опустится",then=run.length>1?`, затем до${NB}${and(run.slice(1).map(m=>num(m.pct)))}${NB}%`:"";
+  const run=[P.moves[0]],t=S.decision.target_pct;for(const m of P.moves.slice(1)){if(m.at-run.at(-1).at<=1.5*DAY)run.push(m);else break}
+  const turn=run.findIndex((m,i)=>i>0&&(m.pct>run[i-1].pct)!==(run[0].pct>t)),same=turn<0?run:run.slice(0,turn);
+  const verb=N.kind==="up"?"поднимется":"опустится",then=(same.length>1?`, затем до${NB}${and(same.slice(1).map(m=>num(m.pct)))}${NB}%`:"")+(turn<0?"":`, а потом ${go(same.at(-1).pct,run.at(-1).pct)}`);
   return`${cap(N.when)} доля ${verb} до${NB}${pc(N.pct)}${then}, если ${N.range?`цена останется ${N.range}`:"данные не изменятся"}.`;
 }
 
