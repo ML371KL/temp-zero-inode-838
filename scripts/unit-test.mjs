@@ -403,7 +403,7 @@ for(const [id,cfg] of Object.entries(FRED_SERIES)){
     const atEdge=publicSnapshotAtLimitsV1({...args,snapshotBytes:PUBLIC_SNAPSHOT_MAX_BYTES-PUBLIC_SNAPSHOT_GUARD_MARGIN_BYTES-grown}),inside=publicSnapshotAtLimitsV1({...args,snapshotBytes:PUBLIC_SNAPSHOT_MAX_BYTES-PUBLIC_SNAPSHOT_GUARD_MARGIN_BYTES-grown-1});
     eq([atEdge.margin,atEdge.fits,inside.fits],[PUBLIC_SNAPSHOT_GUARD_MARGIN_BYTES,false,true],"все лимиты: запас ровно в 150 КБ — уже предупреждение");
     const warning=publicSnapshotAtLimitsWarningV1(atEdge);
-    ok(typeof warning==="string"&&warning.includes("at all retention limits")&&warning.includes("2.850 MB")&&warning.includes("margin 150 KB")&&warning.includes("regime_birth")&&warning.includes("tick_diff"),`все лимиты: предупреждение называет размер, запас и самые большие части: ${warning}`);
+    ok(typeof warning==="string"&&warning.includes("at all retention limits")&&warning.includes("2.850 MB")&&warning.includes("margin 150 KB")&&warning.includes("regime_birth")&&warning.includes("score_days"),`все лимиты: предупреждение называет размер, запас и самые большие части: ${warning}`);
     eq(PUBLIC_SNAPSHOT_GUARD_MARGIN_BYTES,150_000,"запас стража объявлен одним числом");
     // Прежняя проекция стража от новых параметров не зависит: отказ остаётся там, где был.
     eq(projectedPublicSnapshotBytesV1({snapshotBytes:1000,snapshot:fake,dailyLimit:5,decisionLogLimit:4,historyMaxRows:5,dailyInputSummaryDays:2}),1000+(2*bytes(row)+3*bytes(prunedDailyRowV1(row))+5+1-bytes(fake.monitoring.daily))+2*bytes(record)+Math.min(3*bytes({h:2}),Math.max(0,HISTORY_BYTE_BUDGET-bytes(fake.history))),"проекция стража считается как раньше");
@@ -417,7 +417,7 @@ for(const [id,cfg] of Object.entries(FRED_SERIES)){
     }
     // Бюджет истории — остаток: кап минус запас стража минус всё остальное на пределах (вывод — в
     // public-snapshot-contract.mjs). Менять только вместе с пересчётом «все лимиты разом».
-    eq(HISTORY_BYTE_BUDGET,655_000,"бюджет истории — по выводу выпуска 2.17.0");
+    eq(HISTORY_BYTE_BUDGET,635_000,"бюджет истории — по выводу выпуска 2.20.0");
     eq(REVISION_ALERT_LIMIT,40,"буфер пересмотров источников — 40 записей");
   }
 }
@@ -1473,7 +1473,7 @@ console.log(JSON.stringify({t:parsed.map(x=>x.t),sha:createHash("sha256").update
   // Бюджет размера: поле, раздувшееся сверх потолка, не публикуется.
   const fat={families:Array.from({length:400},(_,i)=>({block:"demand",family:"etf",id:`m${i}`,name:"х".repeat(40),from:0,to:1})),detectors:[]};
   ok(/байт при бюджете/.test(bad(optionalFieldProblemsV1("tick_diff",fat))),"поле сверх бюджета размера отвергается");
-  ok(Object.values(OPTIONAL_FIELD_MAX_BYTES).reduce((a,b)=>a+b,0)<=60_000,"сумма потолков необязательных полей — не больше 60 КБ из 3 МБ публичного снимка");
+  ok(Object.values(OPTIONAL_FIELD_MAX_BYTES).reduce((a,b)=>a+b,0)<=80_000,"сумма потолков необязательных полей — не больше 80 КБ из 3 МБ публичного снимка");
   const sized=optionalSnapshotBytesV1({regime_birth:null,tick_diff:{families:[],detectors:[]},data_warnings:[],sources:{etf:{legs:[{name:"The Block",state:"ok"}]}}});
   ok(sized.total===sized.regime_birth+sized.tick_diff+sized.data_warnings+sized.etf_legs&&sized.total>0,"учёт размера складывается из полей, которые есть в снимке");
 }

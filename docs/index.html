@@ -49,43 +49,41 @@
 /* Снимок запрашивается сразу, не дожидаясь модулей: на телефоне это главный вес страницы. */
 window.__first=fetch("./snapshot.json?ts="+Date.now(),{cache:"no-store"});window.__first.catch(function(){});
 </script>
-<link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="modulepreload" href="app.mjs"><link rel="modulepreload" href="view.mjs"><link rel="modulepreload" href="charts.mjs"><link rel="modulepreload" href="ai.mjs"><link rel="modulepreload" href="action-gate-v1.mjs"><link rel="modulepreload" href="policy-v1.mjs"><link rel="modulepreload" href="model-policy-v1.mjs"><link rel="modulepreload" href="execution-policy-v1.mjs"><link rel="modulepreload" href="policy-suite-v3.mjs"><link rel="modulepreload" href="policy-v3-candidate.mjs"><link rel="modulepreload" href="policy-v2-candidate.mjs"><link rel="modulepreload" href="outlook-reference-v1.mjs">
+<link rel="preload" href="fonts/inter-tight-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/inter-tight-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="app.mjs"><link rel="modulepreload" href="view.mjs"><link rel="modulepreload" href="score-view.mjs"><link rel="modulepreload" href="score-line-v1.mjs"><link rel="modulepreload" href="score-reference-v1.mjs"><link rel="modulepreload" href="charts.mjs"><link rel="modulepreload" href="ai.mjs"><link rel="modulepreload" href="action-gate-v1.mjs"><link rel="modulepreload" href="policy-v1.mjs"><link rel="modulepreload" href="model-policy-v1.mjs"><link rel="modulepreload" href="execution-policy-v1.mjs"><link rel="modulepreload" href="policy-suite-v3.mjs"><link rel="modulepreload" href="policy-v3-candidate.mjs"><link rel="modulepreload" href="policy-v2-candidate.mjs"><link rel="modulepreload" href="outlook-reference-v1.mjs">
 <link rel="stylesheet" href="page.css">
 </head>
 <body class="loading">
 <header class="top"><div class="wrap">
-  <a class="brand" href="#hero">Bitcoin</a><a class="mini" href="#hero" id="mini"></a><span class="px n" id="price"></span>
-  <nav aria-label="Разделы"><a href="#why">Почему</a><a href="#price-sec">Цена</a><a href="#market-sec">Показатели</a><a href="#signals">Сигналы</a><a href="#result-sec">Результат</a></nav>
+  <a class="brand" href="#hero">Биткоин</a><span id="price"></span><span id="moves"></span>
+  <nav aria-label="Разделы"><a href="#market-sec">Показатели</a><a href="#change">Доля</a><a href="#signals">Сигналы</a><a href="#result-sec">Результат</a></nav>
   <div class="tools"><a href="#data" id="updated">загрузка…</a><button id="refresh" type="button">Обновить</button><button id="themeBtn" type="button" title="Светлая или тёмная тема"><span id="themeWord">Тема</span></button></div>
 </div></header>
 <div class="banner" id="override" hidden></div>
 <div class="banner demo" id="demoBanner" hidden></div>
 <section class="hero wrap" id="hero">
-  <div class="verdict skel" id="strategy"><div><div class="eye">Доля биткоина</div><div class="num">00%</div><div class="unit">от вашего лимита</div></div><div class="say"><h1>Загружаю решение</h1><p>Снимок сервера ещё в пути.</p></div></div>
-  <figure class="scale" id="scale" hidden></figure>
-  <div class="facts" id="facts" hidden></div>
+  <div id="score"><span class="lbl">Балл рынка</span><b class="num skel">00</b><h1>Загружаю решение</h1><p>Снимок сервера ещё в пути.</p></div>
+  <div class="card" id="strategy"><div class="hd1"><span>Доля биткоина</span></div><b class="skel">00%</b></div>
+</section>
+<div class="wrap">
+  <ol class="plan" id="plan" hidden></ol>
   <p class="note" id="hint" hidden></p>
+  <div class="go" id="go" hidden></div>
+</div>
+<section class="wrap" id="plot-sec" hidden>
+  <div class="bar"><p id="cap" role="status"></p><div class="seg" id="range" role="group" aria-label="Период графика"><button type="button" data-range="days">С июля</button><button type="button" data-range="four">4 года</button><button type="button" data-range="all">С 2018</button></div></div>
+  <div class="plot" id="plot" tabindex="0" role="group" aria-label="График балла и цены. Стрелки влево и вправо выбирают день"><div id="gScore"></div><p class="cap2" id="cap2"></p><div id="gMoney"></div><div class="leg" id="leg" aria-hidden="true"></div></div>
 </section>
 <main>
-<div class="wrap band two">
-  <section id="why"></section>
-  <section id="change"></section>
-</div>
-<section class="wrap band" id="price-sec" hidden>
-  <div class="hd"><div><h2>Цена</h2><p id="moves"></p></div><div class="seg" id="span" role="group" aria-label="Период графика"><button type="button" data-span="half">Полгода</button><button type="button" data-span="cycle">4 года</button></div></div>
-  <figure class="fig" id="timeline"></figure>
-  <div class="key" id="tlKey" hidden></div>
-  <div id="levels"></div>
-  <div class="two gap"><div id="odds"></div><div id="ahead"></div></div>
-  <div class="two gap" id="past"></div>
-</section>
-<section class="wrap band" id="market-sec"><div class="hd"><div><h2>Показатели</h2><p>Справа — балл от −2 до +2: против или за рост. Нажмите строку, чтобы увидеть график и пояснение.</p></div></div><div id="blocks"></div></section>
-<section class="wrap band" id="signals"></section>
-<section class="wrap band" id="result-sec"><div id="monitoring"></div></section>
-<section class="wrap band" id="log-sec"><div class="hd"><div><h2>Когда менялась доля</h2><p id="logSum"></p></div></div><figure class="fig" id="strip"></figure><div class="log" id="changeLog"></div></section>
-<section class="wrap band" id="data"></section>
+<section class="wrap sec" id="why"></section>
+<section class="wrap sec" id="market-sec"><h2 id="rowsTitle">Показатели</h2><p class="lead">Пустая точка — где показатель был месяц назад, сплошная — где он сейчас. Бордовый — показатель против роста, синий — за рост, без цвета — нейтральный. Нажмите на строку, чтобы открыть большой график.</p><div id="blocks"></div></section>
+<section class="wrap sec" id="price-sec"><h2>Что это значит для цены</h2><div class="two"><div id="levels90"></div><div id="dist"></div></div><div id="odds"></div></section>
+<section class="wrap sec" id="change"></section>
+<section class="wrap sec" id="signals"></section>
+<section class="wrap sec" id="result-sec"><div id="monitoring"></div><details class="more" data-more="log" id="log-sec"><summary>Когда менялась доля <span id="logSum"></span></summary><figure class="fig" id="strip"></figure><div class="log" id="changeLog"></div></details></section>
+<section class="wrap sec" id="ahead"></section>
+<section class="wrap sec" id="data"></section>
 <div class="wrap foot">
   <details class="panel" id="ai"><summary>Спросить ИИ <span>разбор снимка, нужен ваш ключ OpenRouter</span></summary><div class="ai">
     <select id="aiDepth" aria-label="Глубина разбора"><option value="deep" selected>Глубокий разбор</option><option value="brief">Краткая сводка</option></select>

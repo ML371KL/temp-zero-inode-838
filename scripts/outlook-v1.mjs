@@ -107,9 +107,11 @@ export function roundLevels(price){
 
 // СЛЕД. Точка — {t, e:{экспирация:[from, step, ‰…]}}. Публикуется: внутренний кэш при переезде сборщика теряется.
 const trailRow=v=>Array.isArray(v)&&v.length>4&&v.every(fin)?{from:v[0],step:v[1],above:v.slice(2)}:null;
+// Ряд вероятностей «цена выше уровня» по экспирациям, в границах цены исполнения.
+export const trailRowsV1=expiries=>{const T=OUTLOOK_V1.trail;return Object.fromEntries((expiries||[]).map(x=>{const rows=x.above.map((p,i)=>[x.from+i*x.step,p]).filter(([k])=>!fin(x.forward)||(k>=x.forward*T.low&&k<=x.forward*T.high));return rows.length>2?[x.expiry,[rows[0][0],x.step,...rows.map(r=>r[1])]]:null;}).filter(Boolean));};
 export function advanceTrail(trail,expiries,now){
   const T=OUTLOOK_V1.trail,rows=(Array.isArray(trail)?trail:[]).filter(p=>isObject(p)&&isObject(p.e)&&fin(Date.parse(p.t))&&Date.parse(p.t)<=now&&now-Date.parse(p.t)<=T.keep_days*DAY).sort((a,b)=>Date.parse(a.t)-Date.parse(b.t));
-  const newest=last(rows),e=Object.fromEntries((expiries||[]).map(x=>{const rows=x.above.map((p,i)=>[x.from+i*x.step,p]).filter(([k])=>!fin(x.forward)||(k>=x.forward*T.low&&k<=x.forward*T.high));return rows.length>2?[x.expiry,[rows[0][0],x.step,...rows.map(r=>r[1])]]:null;}).filter(Boolean));
+  const newest=last(rows),e=trailRowsV1(expiries);
   // Запас в 5 минут: такт сборщика не попадает в шаг ровно.
   if(Object.keys(e).length&&(!newest||now-Date.parse(newest.t)>=T.step_hours*HOUR-5*6e4))rows.push({t:new Date(now).toISOString(),e});
   const kept=[],days=new Set();
@@ -139,6 +141,8 @@ export function buildOutlookV1({implied=null,price=null,targetPct=null,trend=nul
   return{at:new Date(now).toISOString(),observed_at:fin(at)?new Date(at).toISOString():null,price:fin(price)?round(price):null,reason:missing,horizons,
     history_state:historyStateV1(trend),price_to_200w:trend&&fin(trend.close)&&fin(trend.ma_200w)&&trend.ma_200w>0?round(trend.close/trend.ma_200w,3):null,
     risk:buildRiskV1({targetPct,price,horizons}),
+    // Те же ряды, но этого такта: след пишется раз в шесть часов, и столбцы исходов по нему отставали бы от вероятностей рядом.
+    curve:trailRowsV1(usable.filter(x=>horizons.some(h=>h.expiry===x.expiry))),
     trail:advanceTrail(previousTrail,usable,now)};
 }
 // Расчёт не состоялся: блок пуст, след переносится, если сам годен.

@@ -45,7 +45,7 @@ export function aiCompact(S){
     blocks:Object.fromEntries(Object.entries(S.blocks||{}).map(([k,b])=>[k,{title:b.title,S:b.strategic?.score==null?null:Math.round(b.strategic.score),T:b.tactical?.score==null?null:Math.round(b.tactical.score),coverage:b.strategic?.coverage}])),
     detectors:detView(S).map(d=>({id:d.id,name:d.name,state:d.state,inputs:d.inputs,logic:d.logic,role:d.role})),data_warnings:S.data_warnings??[],quality_reasons:S.quality_reasons??[],
     // Прогноз из цен опционов, справка «что бывало» и события: справочные, на решение не влияют.
-    outlook:S.outlook&&typeof S.outlook==="object"?{...S.outlook,trail:undefined,history:outlookOf(S)?.history??null}:null,events:S.events??[],
+    outlook:S.outlook&&typeof S.outlook==="object"?{...S.outlook,trail:undefined,curve:undefined,history:outlookOf(S)?.history??null}:null,events:S.events??[],
     // Что станет с долей, если цена и данные не изменятся: шаги движка на 60 дней вперёд; near — первая смена при цене ±3 %.
     target_path:S.target_path??null,
     // Числа, по которым правило поставило балл сети, тренду и позициям на CME: карточки ниже показывают другие.

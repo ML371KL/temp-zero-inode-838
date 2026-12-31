@@ -98,6 +98,9 @@ const bookOf = (names = ["1JAN27", "29JAN27", "26MAR27"]) => names.flatMap(e => 
     let tr = [], big = null;
     for (let h = 9 * 24; h >= 0; h--) { big = buildOutlookV1({ implied: { at: new Date(NOW - h * HOUR).toISOString(), expiries: five }, price: forward, targetPct: 40, trend, previousTrail: tr, now: NOW - h * HOUR }); tr = big.trail; }
     eq(optionalFieldProblemsV1("outlook", big), [], `след при цене ${forward}`);
+    // Ряд этого такта: только сроки прогноза, и вероятности уровней — из него же.
+    eq(Object.keys(big.curve).sort(), big.horizons.map(h => h.expiry).sort());
+    for (const h of big.horizons) { const [a, st, ...above] = big.curve[h.expiry]; for (const l of h.levels) { const v = aboveAt({ from: a, step: st, above }, l.usd); ok(v === null || Math.abs((l.side === "above" ? v : 100 - v) - l.p) < .06, `${h.expiry} ${l.usd} при цене ${forward}`); } }
     ok(big.horizons[0].levels.every(l => l.day === 0 && l.week === 0), `изменение за сутки и неделю посчитано на всех уровнях при цене ${forward}`);
   }
   // Расчёт отказал: пустой блок с причиной; негодный след не переносится и публикацию не остановит.

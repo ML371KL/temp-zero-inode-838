@@ -24,6 +24,7 @@ import { policySuiteMetadataV3 } from "../docs/policy-suite-v3.mjs";
 import { POLICY_V3_CANDIDATE, evaluateV3Inputs, integrityConfirmStepV3, integrityPartsV3, mvrvDeepPercentileV3, scoreOiQualityV3 } from "../docs/policy-v3-candidate.mjs";
 import { runShadowVariantsV1 } from "./monitor-lines-v1.mjs";
 import { cycleChartV1, ruleFactsV1, targetPathV1 } from "./page-fields-v1.mjs";
+import { priceLinesV1, scoreDaysV1 } from "./score-days-v1.mjs";
 import { buildImpliedV1, buildOutlookV1, expiryInterest, failedOutlookV1, floorExitProjectionV1, upcomingEventsV1 } from "./outlook-v1.mjs";
 import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3, liveRegimeBirthV3, liveRegimeMetaV3 } from "./live-decision-v3.mjs";
 
@@ -33,12 +34,15 @@ import { buildLiveDecisionV3, fixDiffV3, liveAllocationMetadataV3, liveInputsV3,
 // по started_at). Отсутствие файла — штатный режим без графта.
 let MONITOR_GRAFT_V1=null;
 try{MONITOR_GRAFT_V1=JSON.parse(readFileSync(new URL("../docs/monitor-graft-v1.json",import.meta.url),"utf8"));}catch{}
+// Затравка истории баллов для страницы: дневные снимки с 19.07.2026. Файла нет — ряд начнётся с сегодняшнего фикса.
+let SCORE_DAYS_SEED_V1=null;
+try{SCORE_DAYS_SEED_V1=JSON.parse(readFileSync(new URL("./score-days-seed-v1.json",import.meta.url),"utf8"));}catch{}
 // Календарь событий (выпуск 2.17.0). Файла нет или он испорчен — строка событий только из экспираций опционов.
 let MARKET_EVENTS_V1=null;
 try{MARKET_EVENTS_V1=JSON.parse(readFileSync(new URL("./market-events-v1.json",import.meta.url),"utf8"));}catch{}
 import { boundedPublicHistoryV1, compactHistoryEntryV1, publicHistoryEntryV1, optionalFieldProblemsV1, HISTORY_HOURLY_DAYS, HISTORY_RETENTION_DAYS } from "./public-snapshot-contract.mjs";
 
-const VERSION = "2.19.0";
+const VERSION = "2.20.0";
 // Risk-on regime upgrades must persist this long before the headline changes; risk-off stays fast.
 // Rationale (walk-forward reconstruction 2019-2026): the median regime dwell was 3 days and the
 // headline flipped ~57 times/year. An asymmetric hold cuts flip-flop ~3x while keeping crash exits
@@ -3115,6 +3119,10 @@ function compute(){
   // фикса монитору передаётся разница фиксов, а не разница соседних снимков.
   const fixDiff=fixedNow&&priorLiveMeta?.fix&&liveMeta.fix?optional("fix_diff",()=>fixDiffV3(priorLiveMeta.fix,liveMeta.fix,metrics)):null;
   const liveInputs=liveCalc?optional("live_inputs",()=>liveInputsV3(liveCalc,iso(NOW),{integrity:integrityLive})):null;
+  // История баллов и опорные линии цены — для страницы. Сутки дописываются один раз, на первом снимке после часа фикса.
+  // Отказ не стирает накопленное: в снимке остаётся прошлый ряд, иначе следующий такт начал бы с затравки и потерял бы всё после неё.
+  const scoreDays=optional("score_days",()=>scoreDaysV1({previous:previous?.mock?null:previous?.score_days,seed:MOCK?null:SCORE_DAYS_SEED_V1,live:liveInputs,metrics,ruleFacts,price,now:NOW}))??(previous?.mock?null:optional("score_days",()=>previous?.score_days??null));
+  const priceLines=scoreDays?optional("price_lines",()=>priceLinesV1({days:scoreDays,priceDaily:marketSeries("price"),mvrv:mvrvV1,now:NOW})):null;
   const referenceV1={regime:{strategic:regimeV1.strategic},regime_meta:{strategic:stableS},decision:{policy_id:decisionV1.policy_id,policy_hash:decisionV1.policy_hash,status:decisionV1.status,strategic:decisionV1.strategic,tactical:decisionV1.tactical,base_target_pct:decisionV1.base_target_pct,target_pct:decisionV1.target_pct,binding_overlays:decisionV1.binding_overlays,inputs:decisionV1.inputs,quality:{status:decisionV1.quality.status},state_hash:decisionV1.state_hash}};
   const monitorArgs={previousMonitor,referenceDecision:decisionV1,referenceRegimeMeta:regimeMetaV1,variantRun,now:NOW,price,decision,inputSummary,sourceVintages,revisionAlerts,cashQuotePct:last(fred("DTB3"))?.v??null,cashQuoteBasis:"treasury_bill_discount",priceSeries:marketSeries("price"),previousSnapshotPresent:!!previous,regimeMeta,shadowHysteresis,v2Inputs:{mvrv_percentile_deep:mvrvDeepPct}};
   // Монитор получает входы теневых линий, значения теневых карточек, рождение кандидата и разницу
@@ -3151,7 +3159,7 @@ function compute(){
     regime,regime_meta:regimeMeta,live_inputs:liveInputs,reference_v1:referenceV1,phase:phase(regime.strategic,regime.tactical,detectorsLive),override:hardLive,behavior,scores,blocks,metrics,detectors:detectorsLive,factors,decision,
     // Необязательные поля (SPEC 1.1): потребитель обязан работать и без них. null — холодный старт
     // либо отказ расчёта (тогда причина — в diagnostics).
-    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,quality_reasons:qualityReasons,outlook,events,target_path:targetPath,cycle_chart:cycleChart,rule_facts:ruleFacts,diagnostics,
+    regime_birth:regimeBirth,tick_diff:tickDiff,valuation_levels:valuationLevelsLive,data_warnings:dataWarnings,quality_reasons:qualityReasons,outlook,events,target_path:targetPath,cycle_chart:cycleChart,score_days:scoreDays,price_lines:priceLines,rule_facts:ruleFacts,diagnostics,
     sources:sourceStates,source_vintages:sourceVintages,source_revision_alerts:revisionAlerts,monitoring,history:boundedHistory.history,datasets,
     // Метки попыток переносятся вперёд целиком: источник, не опрошенный в этом прогоне из-за
     // интервала, обязан помнить, когда к нему ходили в последний раз. Реестр остаётся и в

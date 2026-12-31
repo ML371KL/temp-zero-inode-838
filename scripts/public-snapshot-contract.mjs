@@ -1,5 +1,6 @@
 // Storage contract for the public snapshot. This is deliberately separate from the
 // allocation/model policies: changing the representation must never change a decision.
+import { SCORE_DAYS_MAX, scoreDaysOkV1 } from "./score-days-v1.mjs";
 export const PUBLIC_SNAPSHOT_MAX_BYTES = 3_000_000;
 export const HISTORY_RETENTION_DAYS = 730;
 export const HISTORY_HOURLY_DAYS = 14;
@@ -134,7 +135,11 @@ export function pruneDailyInputSummaryV1(daily, { now = Date.now(), keepDays = D
 // качества вместо счётчиков (−150 Б): около 700 Б. Новые поля (прогноз, события, причины качества) добавляют к
 // потолкам 16 КБ. К 22.12 запас на пределах уже был 140 КБ — ниже запаса стража. Бюджет снижен на 45 КБ: запас
 // около 180 КБ, история при такте 15 минут — те же 9,5 суток (примерно 920 строк).
-export const HISTORY_BYTE_BUDGET = 655_000;
+//
+// ПЕРЕСЧЁТ ВЫПУСКА 2.20.0. История баллов и опорные линии цены (score_days, price_lines) добавляют к потолкам 18 КБ: запас на пределах
+// опускался до 154 КБ при запасе стража 150. Бюджет снижен на 20 КБ: запас 174 КБ, как до выпуска; история при такте 15 минут — около
+// 9,2 суток вместо 9,5, семидневная база OI по-прежнему помещается.
+export const HISTORY_BYTE_BUDGET = 635_000;
 export function boundedPublicHistoryV1(history, { budget = HISTORY_BYTE_BUDGET, minRows = 48, hourlyCut = null } = {}) {
   const rows = [...(history || [])];
   // Мерить обязано ровно ту форму, которая уедет в файл, — см. publicHistoryEntryV1.
@@ -242,7 +247,7 @@ export function publicSnapshotAtLimitsWarningV1(projection) {
 // файла однажды уже останавливал публикацию. Обычный снимок несёт во всех этих полях около 1,5 КБ.
 // Худший случай на живых именах карточек (все 20 голосующих семей и все семь детекторов сменились в
 // одном снимке): tick_diff 3,3 КБ, regime_birth 4,8 КБ, два предупреждения 0,5 КБ, ноги 0,3 КБ.
-// Потолки — с запасом в два с половиной раза и больше; их сумма с полями страницы — 59 КБ при капе файла в 3 МБ.
+// Потолки — с запасом в два с половиной раза и больше; их сумма с полями страницы — 77 КБ при капе файла в 3 МБ.
 export const OPTIONAL_FIELD_MAX_BYTES = {
   regime_birth: 12_000,
   tick_diff: 8_000,
@@ -252,12 +257,14 @@ export const OPTIONAL_FIELD_MAX_BYTES = {
   outlook: 12_000,
   events: 2_500,
   target_path: 2_500,
-  cycle_chart: 6_000,
+  cycle_chart: 4_600,
+  score_days: 12_000,
+  price_lines: 8_600,
   rule_facts: 600,
   diagnostics: 6_000,
   etf_legs: 2_000,
 };
-export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "rule_facts", "diagnostics"];
+export const OPTIONAL_SNAPSHOT_FIELDS = ["regime_birth", "tick_diff", "valuation_levels", "data_warnings", "quality_reasons", "outlook", "events", "target_path", "cycle_chart", "score_days", "price_lines", "rule_facts", "diagnostics"];
 
 const REGIME_LABELS = new Set(["constructive", "unconfirmed_positive", "transition", "deteriorating", "defensive", "insufficient", "emergency",
   "spot_led", "balanced", "overheated_supported", "fragile", "demand_break", "deleveraging", "short_squeeze"]);
@@ -398,6 +405,7 @@ function outlookProblems(value) {
     const r = value.risk;
     if (!isObject(r) || !pctOk(r.target_pct) || !isNumber(r.month_move_pct) || r.month_move_pct < 0 || !Array.isArray(r.losses) || !r.losses.every(l => isObject(l) && isText(l.expiry) && isNumber(l.low68_pct) && isNumber(l.low90_pct) && l.low90_pct <= l.low68_pct) || (r.levels !== undefined && !(Array.isArray(r.levels) && r.levels.every(l => isObject(l) && isNumber(l.usd) && isNumber(l.pct))))) out.push("outlook.risk: нужны доля, месячное колебание и потери на нижних границах");
   }
+  if (value.curve !== undefined && !(isObject(value.curve) && Object.values(value.curve).every(v => Array.isArray(v) && v.length > 4 && v.every(isNumber)))) out.push("outlook.curve: по экспирациям — уровень, шаг и вероятности");
   if (!value.trail.every((p, i) => isObject(p) && isIsoTime(p.t) && isObject(p.e) && (i === 0 || Date.parse(p.t) >= Date.parse(value.trail[i - 1].t)))) out.push("outlook.trail: точки по возрастанию времени");
   return out;
 }
@@ -424,6 +432,14 @@ const RULE_FACTS = { network: ["score", "hashrate_pct", "difficulty_pct"], trend
 function ruleFactsProblems(value) {
   if (!isObject(value)) return ["rule_facts: ожидался объект"];
   return Object.entries(value).flatMap(([k, v]) => v === null || (Object.hasOwn(RULE_FACTS, k) && isObject(v) && Object.entries(v).every(([f, x]) => RULE_FACTS[k].includes(f) && (x === null || isNumber(x))) && (!RULE_FACTS[k].includes("score") || isNumber(v.score))) ? [] : [`rule_facts.${k}: ожидались числа семьи`]);
+}
+// История баллов и опорные линии цены — только для страницы. Форму ряда знает тот, кто его пишет (score-days-v1.mjs).
+function scoreDaysProblems(value) {
+  return scoreDaysOkV1(value) && value.price.length <= SCORE_DAYS_MAX ? [] : ["score_days: ряд суток от from — цена, знаки одиннадцати семей одной длины и строки facts"];
+}
+function priceLinesProblems(value) {
+  const rows = isObject(value) && isText(value.from) ? [value.ma_200w, value.ma_200d, value.cost] : [];
+  return rows.length && rows.every(r => Array.isArray(r) && r.length > 0 && r.length === rows[0].length && r.length <= SCORE_DAYS_MAX && r.every(v => v === null || (isNumber(v) && v > 0))) ? [] : ["price_lines: from и три ряда одной длины"];
 }
 function dataWarningsProblems(value) {
   if (!Array.isArray(value)) return ["data_warnings: ожидался массив"];
@@ -464,6 +480,8 @@ const OPTIONAL_FIELD_CHECKS = {
   events: eventsProblems,
   target_path: targetPathProblems,
   cycle_chart: cycleChartProblems,
+  score_days: scoreDaysProblems,
+  price_lines: priceLinesProblems,
   rule_facts: ruleFactsProblems,
   diagnostics: diagnosticsProblems,
   etf_legs: etfLegsProblems,
